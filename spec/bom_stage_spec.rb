@@ -31,7 +31,7 @@ RSpec.describe 'bom_stage.sh' do
       Open3.capture2('git', 'init', '-q', @repo)
       image = File.join(dir, 'image')
       FileUtils.mkdir_p(image)
-      File.write(File.join(image, 'gems.txt'), "image gems\n")
+      File.write(File.join(image, 'bom.json'), "{}\n")
       system('tar', '-C', image, '-czf', @tarball, '.', exception: true)
       example.run
     end
@@ -66,8 +66,8 @@ RSpec.describe 'bom_stage.sh' do
     _out, err, status = stage
 
     expect(status).to be_success, err
-    expect(staged_files).to eq(%w[gems.txt repo/.bundler-audit.yml repo/Gemfile.lock repo/package.json repo/yarn.lock])
-    expect(staged('gems.txt')).to eq("image gems\n")
+    expect(staged_files).to eq(%w[bom.json repo/.bundler-audit.yml repo/Gemfile.lock repo/package.json repo/yarn.lock])
+    expect(staged('bom.json')).to eq("{}\n")
     expect(staged('repo/yarn.lock')).to eq("resolved \"https://registry.yarnpkg.com/@babel/core.tgz\"\n")
   end
 
@@ -76,7 +76,7 @@ RSpec.describe 'bom_stage.sh' do
     _out, err, status = stage
 
     expect(status).to be_success, err
-    expect(staged_files).to eq(%w[gems.txt])
+    expect(staged_files).to eq(%w[bom.json])
   end
 
   it 'takes a JavaScript lockfile that has no package.json beside it' do
@@ -84,7 +84,7 @@ RSpec.describe 'bom_stage.sh' do
     _out, err, status = stage
 
     expect(status).to be_success, err
-    expect(staged_files).to eq(%w[gems.txt repo/yarn.lock])
+    expect(staged_files).to eq(%w[bom.json repo/yarn.lock])
   end
 
   it 'takes package server credentials out of its copies, and leaves the checkout alone' do
@@ -127,7 +127,7 @@ RSpec.describe 'bom_stage.sh' do
 
       expect(status).not_to be_success
       expect(err).to eq("bom: #{message}\n")
-      expect(staged_files).to eq(%w[gems.txt])
+      expect(staged_files).to eq(%w[bom.json])
       expect(Dir.children(@tmp)).to be_empty
     end
   end
@@ -138,6 +138,6 @@ RSpec.describe 'bom_stage.sh' do
     _out, err, status = stage
 
     expect(status).to be_success, err
-    expect(staged_files).to eq(%w[gems.txt])
+    expect(staged_files).to eq(%w[bom.json])
   end
 end

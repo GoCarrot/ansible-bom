@@ -15,6 +15,7 @@
 # limitations under the License.
 
 require 'fileutils'
+require 'json'
 require 'open3'
 require 'tmpdir'
 
@@ -25,6 +26,7 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
   # Things the test puts on the image, so it knows what the lists have to say about them.
   GEM_HOME_DIR = '/opt/bom-probe-gems'
   APP_DIR = '/srv/bom-probe'
+  REMOVED_PACKAGE = 'teak-bom-probe'
   NVM_DIR = '/opt/bom-probe-node'
   TOKEN_LOCKFILE = "GEM\n  remote: https://s3cret-token@repo.fury.io/alexsc/\n"
 
@@ -47,6 +49,24 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
     GEMSPEC
     run!('gem', 'build', 'bom-probe.gemspec', chdir: workdir)
     run!('gem', 'install', '--local', '--install-dir', GEM_HOME_DIR, 'bom-probe-1.2.3.gem', chdir: workdir)
+  end
+
+  # A package removed but not purged: dpkg still lists it, for the config it left.
+  def plant_removed_package(workdir)
+    package = File.join(workdir, REMOVED_PACKAGE)
+    FileUtils.mkdir_p([File.join(package, 'DEBIAN'), File.join(package, 'etc')])
+    File.write(File.join(package, 'DEBIAN/control'), <<~CONTROL)
+      Package: #{REMOVED_PACKAGE}
+      Version: 1.0
+      Architecture: all
+      Maintainer: teak <ops@teak.io>
+      Description: something for the BOM to leave out
+    CONTROL
+    File.write(File.join(package, 'DEBIAN/conffiles'), "/etc/#{REMOVED_PACKAGE}.conf\n")
+    File.write(File.join(package, "etc/#{REMOVED_PACKAGE}.conf"), '')
+    run!('dpkg-deb', '--build', package, "#{package}.deb")
+    run!('dpkg', '--install', "#{package}.deb")
+    run!('dpkg', '--remove', REMOVED_PACKAGE)
   end
 
   def plant_app
@@ -74,6 +94,7 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
 
     plant_gem(@repo)
     plant_app
+    plant_removed_package(@repo)
     FileUtils.mkdir_p(File.join(NVM_DIR, '.nvm/versions/node/v22.17.1/bin'))
     FileUtils.touch(File.join(NVM_DIR, '.nvm/versions/node/v22.17.1/bin/node'))
 
@@ -85,73 +106,85 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
     @listed = File.join(@bom, @arch)
   end
 
-  after(:context) { FileUtils.rm_rf([@repo, GEM_HOME_DIR, APP_DIR, NVM_DIR].compact) }
+  after(:context) do
+    FileUtils.rm_rf([@repo, GEM_HOME_DIR, APP_DIR, NVM_DIR].compact)
+    Open3.capture2e('dpkg', '--purge', REMOVED_PACKAGE)
+  end
 
-  def listed(file)
-    File.readlines(File.join(@listed, file), chomp: true)
+  def bom(list)
+    JSON.parse(File.read(File.join(@listed, 'bom.json'))).fetch(list)
   end
 
   def files_under(dir)
     Dir.glob('**/*', File::FNM_DOTMATCH, base: dir).select { |f| File.file?(File.join(dir, f)) }.sort
   end
 
-  # gems.txt as {home => gems}: a "# home" line, then what's installed there.
-  def listed_gems
-    listed('gems.txt').slice_before(/\A# /).to_h { |home, *gems| [home.delete_prefix('# '), gems.sort] }
+  def gem_entry(home, spec, default: false)
+    { 'home' => home, 'name' => spec.name, 'version' => spec.version.to_s, 'platform' => spec.platform.to_s,
+      'default' => default }
   end
 
-  # The gems in the homes this Ruby loads from, which are the image's own.
-  def image_gems
-    homes = Gem.path.to_h do |home|
-      specs = File.join(home, 'specifications')
-      [home, Dir.glob(['*.gemspec', 'default/*.gemspec'], base: specs).map { |f| f.delete_suffix('.gemspec') }.sort]
+  # The gems in a home, each as RubyGems itself loads its gemspec.
+  def gems_in(home)
+    { 'specifications/*.gemspec' => false, 'specifications/default/*.gemspec' => true }.flat_map do |pattern, default|
+      Dir.glob(pattern, base: home).map do |file|
+        gem_entry(home, Gem::Specification.load(File.join(home, file)), default: default)
+      end
     end
-    homes.reject { |_home, gems| gems.empty? }
+  end
+
+  # What dpkg has, the removed package's leftover included.
+  def dpkg_rows
+    format = "${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n"
+    run!('dpkg-query', '--show', '-f', format).split("\n").map do |line|
+      %w[package version source source_version].zip(line.split("\t")).to_h
+    end
   end
 
   it 'leaves one directory, for this arch, holding these files and no others' do
     expect(Dir.children(@bom)).to eq([@arch])
-    expect(files_under(@listed)).to eq(
-      %w[bundle.txt debian_packages.txt debian_source_packages.txt gems.txt node_versions.txt repo/Gemfile.lock
-         ruby_versions.txt]
-    )
+    expect(files_under(@listed)).to eq(%w[bom.json repo/Gemfile.lock])
   end
 
   it 'lists every gem in every gem home, and nothing else' do
-    expect(listed_gems).to eq(image_gems.merge(GEM_HOME_DIR => ['bom-probe-1.2.3']))
+    # The homes this Ruby loads from are the image's own.
+    homes = Gem.path + [GEM_HOME_DIR]
+
+    expect(bom('gems')).to match_array(homes.flat_map { |home| gems_in(home) })
+    expect(bom('gems')).to include(
+      { 'home' => GEM_HOME_DIR, 'name' => 'bom-probe', 'version' => '1.2.3', 'platform' => 'ruby', 'default' => false }
+    )
   end
 
-  it "lists the Debian packages dpkg has, and nothing else" do
-    expect(listed('debian_packages.txt')).to eq(run!('dpkg-query', '--show').split("\n"))
-  end
+  it 'lists the Debian packages that are installed, each with its source package' do
+    rows = dpkg_rows
+    expect(rows.map { |row| row['package'] }).to include(REMOVED_PACKAGE)
 
-  it "lists each of their source packages once, and nothing else" do
-    sources = run!('dpkg-query', '--show', '-f', "${source:Package}\t${source:Version}\n").split("\n")
-
-    expect(listed('debian_source_packages.txt')).to match_array(sources.uniq)
+    expect(bom('debian_packages')).to eq(rows.reject { |row| row['package'] == REMOVED_PACKAGE })
   end
 
   it "records the image's Ruby and its version" do
     # This test runs on it.
-    expect(listed('ruby_versions.txt')).to eq(["/usr/bin/ruby #{RUBY_VERSION}"])
+    expect(bom('rubies')).to eq([{ 'path' => '/usr/bin/ruby', 'version' => RUBY_VERSION }])
   end
 
   it 'records Node installed by nvm' do
-    expect(listed('node_versions.txt')).to eq(["#{NVM_DIR}/.nvm/versions/node/v22.17.1/bin/node 22.17.1"])
+    expect(bom('nodes')).to eq(
+      [{ 'path' => "#{NVM_DIR}/.nvm/versions/node/v22.17.1/bin/node", 'version' => '22.17.1' }]
+    )
   end
 
   it "records what each app's bundle holds" do
-    expect(listed('bundle.txt')).to eq(
-      ["# #{APP_DIR}", 'Gems included by the bundle:', "  * rake (#{Gem::Specification.find_by_name('rake').version})",
-       'Use `bundle info` to print more detailed information about a gem']
-    )
+    rake = Gem::Specification.find_by_name('rake').version.to_s
+
+    expect(bom('bundles')).to eq([{ 'app' => APP_DIR, 'name' => 'rake', 'version' => rake, 'revision' => nil }])
   end
 
   it 'removes orphaned packages before listing them' do
     _output, status = Open3.capture2e('dpkg-query', '--status', 'figlet')
 
     expect(status).not_to be_success
-    expect(listed('debian_packages.txt').grep(/\Afiglet/)).to eq([])
+    expect(bom('debian_packages').select { |row| row['package'].start_with?('figlet') }).to eq([])
   end
 
   it 'leaves nothing behind in /tmp on the image' do

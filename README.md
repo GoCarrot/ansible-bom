@@ -53,12 +53,26 @@ in it is up to this collection.
 
 | File | Holds |
 |---|---|
-| `debian_packages.txt`, `debian_source_packages.txt` | dpkg's list, by binary and by source package |
-| `gems.txt` | every gem in every gem home on the image |
-| `bundle.txt` | `bundle list` for each `/srv/*/Gemfile.lock` |
-| `ruby_versions.txt` | `/usr/local/bin/ruby` and `/usr/bin/ruby` |
-| `node_versions.txt` | Node installed by nvm; Debian's is in the package list |
+| `bom.json` | what's installed on the image |
 | `repo/` | `Gemfile.lock`, `yarn.lock`, `package-lock.json`, `.bundler-audit.yml`, `.yarnrc.yml`, and `package.json` beside a JavaScript lockfile |
+
+`bom.json` is one object of lists:
+
+| Key | Each entry | Holds |
+|---|---|---|
+| `debian_packages` | `package`, `version`, `source`, `source_version` | every installed package, and the source package it's built from |
+| `gems` | `home`, `name`, `version`, `platform`, `default` | every gem in every gem home on the image |
+| `bundles` | `app`, `name`, `version`, `revision` | `bundle list` for each `/srv/*/Gemfile.lock`. `revision` is a git sourced gem's, else null |
+| `rubies` | `path`, `version` | `/usr/local/bin/ruby` and `/usr/bin/ruby` |
+| `nodes` | `path`, `version` | Node installed by nvm; Debian's is in `debian_packages` |
+
+A gemspec RubyGems didn't write is listed by its filename, with `version` and `platform` null.
+
+With the AMI's `ec2:SharedTag/Bom` tag in `$url`:
+
+```sh
+aws s3 cp "${url}bom.json" - | jq '.gems[] | select(.name == "fluentd")'
+```
 
 Before listing, the role runs `apt-get autoremove --purge`, as our templates do after Ansible. The build fails
 if it finds no Debian packages or no gems.

@@ -9,7 +9,7 @@
   become: true
 
 - name: Collect the BOM
-  ansible.builtin.script: bom_collect.sh
+  ansible.builtin.script: bom_collect.py
   become: true
 
 - name: Ask dpkg for the image's arch

@@ -15,11 +15,12 @@
 # limitations under the License.
 
 require 'fileutils'
+require 'json'
 require 'open3'
 require 'tmpdir'
 
-RSpec.describe 'bom_collect.sh' do
-  COLLECT = File.expand_path('../roles/collect/files/bom_collect.sh', __dir__)
+RSpec.describe 'bom_collect.py' do
+  COLLECT = File.expand_path('../roles/collect/files/bom_collect.py', __dir__)
 
   around do |example|
     Dir.mktmpdir('bom-collect') do |dir|
@@ -28,10 +29,8 @@ RSpec.describe 'bom_collect.sh' do
       @out = File.join(dir, 'teak-bom')
       FileUtils.mkdir_p([@root, @bin])
 
-      stub('dpkg-query', <<~'SH')
-        if [ "$2" = "-f" ]; then printf 'openssl\t3.5.0\nopenssl\t3.5.0\n'; else printf 'libssl3\t3.5.0\nopenssl\t3.5.0\n'; fi
-      SH
-      stub('bundle', 'echo "  * from-$(basename "$PWD") (1.0.0)"')
+      dpkg(%w[libssl3:arm64 3.5.0-1 openssl 3.5.0-1 installed], %w[openssl 3.5.0-1 openssl 3.5.0-1 installed])
+      stub('bundle', 'echo "Gems included by the bundle:"; echo "  * from-$(basename "$PWD") (1.0.0)"')
       example.run
     end
   end
@@ -41,6 +40,21 @@ RSpec.describe 'bom_collect.sh' do
     FileUtils.mkdir_p(dir)
     File.write(path, "#!/bin/sh\n#{body}")
     File.chmod(0o755, path)
+  end
+
+  # One row per package, as dpkg-query prints the format asked for.
+  def dpkg(*rows)
+    stub('dpkg-query', rows.map { |row| "printf '%s\\t%s\\t%s\\t%s\\t%s\\n' #{row.join(' ')}" }.join("\n"))
+  end
+
+  # A gemspec with the header RubyGems writes, from the full name its filename has.
+  def gemspec(path, platform: 'ruby')
+    name, version = File.basename(path, '.gemspec').delete_suffix("-#{platform}").split(/-(?=[^-]*\z)/)
+    image_file(path, "# -*- encoding: utf-8 -*-\n# stub: #{name} #{version} #{platform} lib\n")
+  end
+
+  def gem_entry(home, name, version, platform: 'ruby', default: false)
+    { 'home' => home, 'name' => name, 'version' => version, 'platform' => platform, 'default' => default }
   end
 
   def image_file(path, body = '')
@@ -67,46 +81,45 @@ RSpec.describe 'bom_collect.sh' do
 
   # The homes debian13_base and a service image end up with.
   def gems
-    image_file('opt/fluent/specifications/fluentd-1.19.4.gemspec')
-    image_file('opt/teak-configurator/specifications/config_o_mat-0.5.11.gemspec')
-    image_file('usr/lib/ruby/gems/3.3.0/specifications/default/json-2.6.3.gemspec')
-    image_file('srv/app/vendor/bundle/ruby/3.3.0/specifications/rails-8.0.1.gemspec')
+    gemspec('opt/fluent/specifications/fluentd-1.19.4.gemspec')
+    gemspec('opt/teak-configurator/specifications/config_o_mat-0.5.11.gemspec')
+    gemspec('usr/lib/ruby/gems/3.3.0/specifications/default/json-2.6.3.gemspec')
+    gemspec('srv/app/vendor/bundle/ruby/3.3.0/specifications/rails-8.0.1.gemspec')
+  end
+
+  # What gems lays out, as listed.
+  def laid_out
+    [gem_entry('/opt/fluent', 'fluentd', '1.19.4'),
+     gem_entry('/opt/teak-configurator', 'config_o_mat', '0.5.11'),
+     gem_entry('/srv/app/vendor/bundle/ruby/3.3.0', 'rails', '8.0.1'),
+     gem_entry('/usr/lib/ruby/gems/3.3.0', 'json', '2.6.3', default: true)]
   end
 
   # A second Ruby, with its own version of a default gem.
   def second_ruby
-    image_file('usr/local/lib/ruby/gems/4.0.0/specifications/default/json-2.18.3.gemspec')
+    gemspec('usr/local/lib/ruby/gems/4.0.0/specifications/default/json-2.18.3.gemspec')
   end
 
   def collect
     env = { 'BOM_ROOT' => @root, 'BOM_OUT' => @out, 'PATH' => "#{@bin}:#{ENV.fetch('PATH')}" }
-    Open3.capture3(env, 'bash', COLLECT)
+    Open3.capture3(env, 'python3', COLLECT)
   end
 
-  def bom(file)
-    File.read(File.join(@out, file))
+  def bom(list)
+    JSON.parse(File.read(File.join(@out, 'bom.json'))).fetch(list)
   end
 
   it 'lists every gem home on the image, not the fixtures a gem ships' do
     gems
     second_ruby
-    image_file('opt/fluent/gems/fluentd-1.19.4/test/fixture/specifications/fake-9.9.9.gemspec')
-    image_file('srv/app/vendor/bundle/ruby/3.3.0/bundler/gems/git-abc123/spec/specifications/fake-9.9.9.gemspec')
+    gemspec('opt/fluent/gems/fluentd-1.19.4/test/fixture/specifications/fake-9.9.9.gemspec')
+    gemspec('srv/app/vendor/bundle/ruby/3.3.0/bundler/gems/git-abc123/spec/specifications/fake-9.9.9.gemspec')
     _out, err, status = collect
 
     expect(status).to be_success, err
-    expect(bom('gems.txt')).to eq(<<~TXT)
-      # /opt/fluent
-      fluentd-1.19.4
-      # /opt/teak-configurator
-      config_o_mat-0.5.11
-      # /srv/app/vendor/bundle/ruby/3.3.0
-      rails-8.0.1
-      # /usr/lib/ruby/gems/3.3.0
-      default/json-2.6.3
-      # /usr/local/lib/ruby/gems/4.0.0
-      default/json-2.18.3
-    TXT
+    expect(bom('gems')).to eq(
+      laid_out + [gem_entry('/usr/local/lib/ruby/gems/4.0.0', 'json', '2.18.3', default: true)]
+    )
   end
 
   it 'finds gems and nvm Node wherever they are installed' do
@@ -114,32 +127,48 @@ RSpec.describe 'bom_collect.sh' do
     homes = Array.new(8) do |i|
       ["#{i}-#{random_dir(1)}", random_dir(i.zero? ? 12 : rng.rand(0..5))].reject(&:empty?).join('/')
     end
-    expected = homes.each_with_index.to_h do |home, i|
-      image_file("#{home}/specifications/gem#{i}-1.0.0.gemspec")
-      image_file("#{home}/specifications/default/json-2.#{i}.0.gemspec")
-      ["/#{home}", ["gem#{i}-1.0.0", "default/json-2.#{i}.0"]]
+    expected = homes.each_with_index.flat_map do |home, i|
+      gemspec("#{home}/specifications/gem#{i}-1.0.0.gemspec")
+      gemspec("#{home}/specifications/default/json-2.#{i}.0.gemspec")
+      [gem_entry("/#{home}", "gem#{i}", '1.0.0'), gem_entry("/#{home}", 'json', "2.#{i}.0", default: true)]
     end
     nodes = Array.new(3) { |i| "#{i}-node/#{random_dir(rng.rand(1..6))}/.nvm/versions/node/v22.#{i}.0" }
     nodes.each { |node| image_file("#{node}/bin/node") }
     _out, err, status = collect
 
     expect(status).to be_success, err
-    listed = bom('gems.txt').split(/^# /).drop(1).to_h do |block|
-      home, *gems = block.split("\n")
-      [home, gems]
-    end
-    expect(listed).to eq(expected)
-    expect(bom('node_versions.txt').split("\n")).to contain_exactly(
-      *nodes.each_with_index.map { |node, i| "/#{node}/bin/node 22.#{i}.0" }
+    expect(bom('gems')).to match_array(expected)
+    expect(bom('nodes')).to eq(
+      nodes.each_with_index.map { |node, i| { 'path' => "/#{node}/bin/node", 'version' => "22.#{i}.0" } }
     )
   end
 
   it 'lists a gem home under a directory named specifications' do
-    image_file('opt/specifications/g/specifications/rake-13.2.1.gemspec')
+    gemspec('opt/specifications/g/specifications/rake-13.2.1.gemspec')
     _out, err, status = collect
 
     expect(status).to be_success, err
-    expect(bom('gems.txt')).to eq("# /opt/specifications/g\nrake-13.2.1\n")
+    expect(bom('gems')).to eq([gem_entry('/opt/specifications/g', 'rake', '13.2.1')])
+  end
+
+  it "takes a gem's name and platform from its gemspec, not by splitting the filename" do
+    gemspec('opt/g/specifications/nokogiri-1.18.0-x86_64-darwin-23.gemspec', platform: 'x86_64-darwin-23')
+    gemspec('opt/g/specifications/activerecord5-redshift-adapter-1.0.1.gemspec')
+    _out, err, status = collect
+
+    expect(status).to be_success, err
+    expect(bom('gems')).to eq(
+      [gem_entry('/opt/g', 'activerecord5-redshift-adapter', '1.0.1'),
+       gem_entry('/opt/g', 'nokogiri', '1.18.0', platform: 'x86_64-darwin-23')]
+    )
+  end
+
+  it 'leaves the version unknown for a gemspec RubyGems did not write' do
+    image_file('opt/g/specifications/handmade-1.0.gemspec', "Gem::Specification.new\n")
+    _out, err, status = collect
+
+    expect(status).to be_success, err
+    expect(bom('gems')).to eq([gem_entry('/opt/g', 'handmade-1.0', nil, platform: nil)])
   end
 
   it "asks each app's bundle, and no lockfile deeper than the app's own" do
@@ -150,12 +179,32 @@ RSpec.describe 'bom_collect.sh' do
     _out, err, status = collect
 
     expect(status).to be_success, err
-    expect(bom('bundle.txt')).to eq(<<~TXT)
-      # /srv/app
-        * from-app (1.0.0)
-      # /srv/teakflake
-        * from-teakflake (1.0.0)
-    TXT
+    expect(bom('bundles')).to eq(
+      [{ 'app' => '/srv/app', 'name' => 'from-app', 'version' => '1.0.0', 'revision' => nil },
+       { 'app' => '/srv/teakflake', 'name' => 'from-teakflake', 'version' => '1.0.0', 'revision' => nil }]
+    )
+  end
+
+  it "keeps a git sourced gem's revision apart from its version" do
+    gems
+    image_file('srv/app/Gemfile.lock')
+    stub('bundle', 'echo "  * clockwork-admin (0.3.0 1a2b3c4)"')
+    _out, err, status = collect
+
+    expect(status).to be_success, err
+    expect(bom('bundles')).to eq(
+      [{ 'app' => '/srv/app', 'name' => 'clockwork-admin', 'version' => '0.3.0', 'revision' => '1a2b3c4' }]
+    )
+  end
+
+  it "fails the build on a bundle line it can't read, rather than drop the gem" do
+    gems
+    image_file('srv/app/Gemfile.lock')
+    stub('bundle', 'echo "  * rails 8.0.1"')
+    _out, err, status = collect
+
+    expect(status).not_to be_success
+    expect(err).to eq("bom: can't read bundle list's line '  * rails 8.0.1'\n")
   end
 
   it 'records Ruby, nvm Node and Debian packages, and tars it all' do
@@ -165,15 +214,24 @@ RSpec.describe 'bom_collect.sh' do
     _out, err, status = collect
 
     expect(status).to be_success, err
-    expect(bom('ruby_versions.txt')).to eq("/usr/local/bin/ruby 3.3.14\n")
-    expect(bom('node_versions.txt')).to eq("/root/.nvm/versions/node/v22.17.1/bin/node 22.17.1\n")
-    expect(bom('debian_packages.txt')).to eq("libssl3\t3.5.0\nopenssl\t3.5.0\n")
-    expect(bom('debian_source_packages.txt')).to eq("openssl\t3.5.0\n")
+    expect(bom('rubies')).to eq([{ 'path' => '/usr/local/bin/ruby', 'version' => '3.3.14' }])
+    expect(bom('nodes')).to eq([{ 'path' => '/root/.nvm/versions/node/v22.17.1/bin/node', 'version' => '22.17.1' }])
+    expect(bom('debian_packages')).to eq(
+      [{ 'package' => 'libssl3:arm64', 'version' => '3.5.0-1', 'source' => 'openssl', 'source_version' => '3.5.0-1' },
+       { 'package' => 'openssl', 'version' => '3.5.0-1', 'source' => 'openssl', 'source_version' => '3.5.0-1' }]
+    )
 
     listed, = Open3.capture2('tar', '-tzf', "#{@out}.tar.gz")
-    expect(listed.split.map { |name| name.delete_prefix('./') }.reject(&:empty?)).to contain_exactly(
-      'bundle.txt', 'debian_packages.txt', 'debian_source_packages.txt', 'gems.txt', 'node_versions.txt', 'ruby_versions.txt'
-    )
+    expect(listed).to eq("bom.json\n")
+  end
+
+  it 'leaves out a removed package that only left its config' do
+    gems
+    dpkg(%w[openssl 3.5.0-1 openssl 3.5.0-1 installed], %w[oldlib 1.0 oldlib 1.0 config-files])
+    _out, err, status = collect
+
+    expect(status).to be_success, err
+    expect(bom('debian_packages').map { |p| p['package'] }).to eq(['openssl'])
   end
 
   it 'keeps going when a directory vanishes under the scan' do
@@ -184,17 +242,8 @@ RSpec.describe 'bom_collect.sh' do
     _out, err, status = collect
 
     expect(status).to be_success, err
-    expect(bom('gems.txt')).to eq(<<~TXT)
-      # /opt/fluent
-      fluentd-1.19.4
-      # /opt/teak-configurator
-      config_o_mat-0.5.11
-      # /srv/app/vendor/bundle/ruby/3.3.0
-      rails-8.0.1
-      # /usr/lib/ruby/gems/3.3.0
-      default/json-2.6.3
-    TXT
-    expect(bom('node_versions.txt')).to eq("/root/.nvm/versions/node/v22.17.1/bin/node 22.17.1\n")
+    expect(bom('gems')).to eq(laid_out)
+    expect(bom('nodes')).to eq([{ 'path' => '/root/.nvm/versions/node/v22.17.1/bin/node', 'version' => '22.17.1' }])
   end
 
   it 'fails the build when it finds no gems' do
@@ -224,16 +273,19 @@ RSpec.describe 'bom_collect.sh' do
   end
 
   it "finds Debian's bundler when there is only the versioned name, as on thezoo" do
-    stub('bundle3.3', '')
+    gems
+    image_file('srv/app/Gemfile.lock')
+    stub('bundle3.3', 'echo "  * versioned (1.0.0)"')
     FileUtils.rm(File.join(@bin, 'bundle'))
-    %w[grep head].each do |tool|
+    # Only what the collector itself runs, so no bundle on this machine can answer.
+    %w[python3 find].each do |tool|
       path, = Open3.capture2('sh', '-c', "command -v #{tool}")
       File.symlink(path.strip, File.join(@bin, tool))
     end
+    env = { 'BOM_ROOT' => @root, 'BOM_OUT' => @out, 'PATH' => @bin }
+    _out, err, status = Open3.capture3(env, File.join(@bin, 'python3'), COLLECT)
 
-    out, err, _status = Open3.capture3({ 'BOM_SOURCE_ONLY' => '1' }, 'bash', '-c',
-                                       "source '#{COLLECT}'\nPATH='#{@bin}'\nBundleCommand")
-
-    expect(out.strip).to eq('bundle3.3'), err
+    expect(status).to be_success, err
+    expect(bom('bundles').map { |gem| gem['name'] }).to eq(['versioned'])
   end
 end

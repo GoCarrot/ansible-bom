@@ -64,7 +64,5 @@ BomStage() {
   mv "${BOM_STAGE}" "${dest}/repo"
 }
 
-if [[ -z "${BOM_SOURCE_ONLY:-}" ]]; then
-  set -euo pipefail
-  BomStage "$@"
-fi
+set -euo pipefail
+BomStage "$@"
