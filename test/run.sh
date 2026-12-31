@@ -23,6 +23,10 @@ tar -xzf "${bom}" -C "${listed}"
 grep -q '^rake-' <(sed 's#^default/##' "${listed}/gems.txt")
 grep -q '^dpkg' "${listed}/debian_packages.txt"
 [[ -s "${listed}/ruby_versions.txt" ]]
-! grep -q '^figlet' "${listed}/debian_packages.txt"
+# `if`, because set -e ignores a failing `! command`.
+if grep -q '^figlet' "${listed}/debian_packages.txt"; then
+  echo "figlet was still installed when the role listed packages" >&2
+  exit 1
+fi
 [[ ! -e /tmp/teak-bom && ! -e /tmp/teak-bom.tar.gz ]]
 echo "ok: ${bom}"

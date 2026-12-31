@@ -51,10 +51,13 @@ manifest records as `custom_data.arch`: `x86_64` or `arm64`. The orb finds the B
 Before listing, the role runs `apt-get autoremove --purge`, as our templates do after Ansible. The build fails
 if it finds no Debian packages or no gems.
 
+The orb strips credentials only from the repo files it uploads beside the tarball. The tarball goes up as it
+is, so nothing in it may name a package server: no lockfiles, no package manager config.
+
 ## Releasing
 
-Image builds follow the `release` branch, so merging to `main` changes nothing for them. Open a `main` to
-`release` PR to ship.
+Image builds follow the `release` branch, so merging to `main` changes nothing for them. To ship, open a `main`
+to `release` PR. It needs an approval from someone other than its last pusher.
 
 ## Testing
 
