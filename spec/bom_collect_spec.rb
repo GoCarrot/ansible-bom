@@ -49,6 +49,22 @@ RSpec.describe 'bom_collect.sh' do
     File.write(full, body)
   end
 
+  # What a directory can be called, odd characters and all.
+  NAME_CHARS = [*'a'..'z', *'A'..'Z', *'0'..'9', *' -_.[]*?#$\'"\\'.chars].freeze
+
+  # Seeded from the run, so `rspec --seed` puts everything back where it was.
+  def rng
+    @rng ||= Random.new(RSpec.configuration.seed)
+  end
+
+  def random_dir(depth)
+    names = Array.new(depth) do
+      name = Array.new(rng.rand(1..10)) { NAME_CHARS.sample(random: rng) }.join
+      name.match?(/\A\.+\z/) ? "#{name}x" : name
+    end
+    names.join('/')
+  end
+
   # The homes debian13_base and a service image end up with.
   def gems
     image_file('opt/fluent/specifications/fluentd-1.19.4.gemspec')
@@ -91,6 +107,31 @@ RSpec.describe 'bom_collect.sh' do
       # /usr/local/lib/ruby/gems/4.0.0
       default/json-2.18.3
     TXT
+  end
+
+  it 'finds gems and nvm Node wherever they are installed' do
+    # Numbered at the top, so none lands inside another. The first is deeper than a real image goes.
+    homes = Array.new(8) do |i|
+      ["#{i}-#{random_dir(1)}", random_dir(i.zero? ? 12 : rng.rand(0..5))].reject(&:empty?).join('/')
+    end
+    expected = homes.each_with_index.to_h do |home, i|
+      image_file("#{home}/specifications/gem#{i}-1.0.0.gemspec")
+      image_file("#{home}/specifications/default/json-2.#{i}.0.gemspec")
+      ["/#{home}", ["gem#{i}-1.0.0", "default/json-2.#{i}.0"]]
+    end
+    nodes = Array.new(3) { |i| "#{i}-node/#{random_dir(rng.rand(1..6))}/.nvm/versions/node/v22.#{i}.0" }
+    nodes.each { |node| image_file("#{node}/bin/node") }
+    _out, err, status = collect
+
+    expect(status).to be_success, err
+    listed = bom('gems.txt').split(/^# /).drop(1).to_h do |block|
+      home, *gems = block.split("\n")
+      [home, gems]
+    end
+    expect(listed).to eq(expected)
+    expect(bom('node_versions.txt').split("\n")).to contain_exactly(
+      *nodes.each_with_index.map { |node, i| "/#{node}/bin/node 22.#{i}.0" }
+    )
   end
 
   it 'lists a gem home under a directory named specifications' do
