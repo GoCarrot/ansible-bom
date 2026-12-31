@@ -108,7 +108,11 @@ def gems():
             for file in sorted(os.listdir(specs)):
                 if file.startswith(".") or not file.endswith(".gemspec"):
                     continue
-                name, version, platform = read_gem(os.path.join(specs, file))
+                try:
+                    name, version, platform = read_gem(os.path.join(specs, file))
+                except FileNotFoundError:
+                    # A dangling link, or removed since it was listed. Neither is installed.
+                    continue
                 listed.append({"home": on_image(home), "name": name, "version": version,
                                "platform": platform, "default": default})
     if not listed:

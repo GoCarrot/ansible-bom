@@ -246,6 +246,15 @@ RSpec.describe 'bom_collect.py' do
     expect(bom('nodes')).to eq([{ 'path' => '/root/.nvm/versions/node/v22.17.1/bin/node', 'version' => '22.17.1' }])
   end
 
+  it 'skips a gemspec that is gone by the time it is read' do
+    gemspec('opt/g/specifications/rake-13.2.1.gemspec')
+    File.symlink('/nonexistent', File.join(@root, 'opt/g/specifications/zz-1.0.gemspec'))
+    _out, err, status = collect
+
+    expect(status).to be_success, err
+    expect(bom('gems')).to eq([gem_entry('/opt/g', 'rake', '13.2.1')])
+  end
+
   it 'fails the build when it finds no gems' do
     _out, err, status = collect
 
