@@ -17,11 +17,21 @@ collections:
     version: release
 ```
 
-On the template's ansible provisioner, if it isn't there already:
+On the template's ansible provisioner, whatever of this isn't there already:
 
 ```hcl
-galaxy_file = "${path.root}/requirements.yml"
+galaxy_file      = "${path.root}/requirements.yml"
+collections_path = "${abspath(path.root)}/.galaxy/${source.name}/collections"
+ansible_env_vars = [
+  "ANSIBLE_COLLECTIONS_PATH=${abspath(path.root)}/.galaxy/${source.name}/collections",
+]
 ```
+
+The arch builds run in parallel, and two installs into the shared `~/.ansible/collections` can fail one of them, so
+each build gets its own directory. `collections_path` only says where `ansible-galaxy` installs; the environment
+variable is what makes the playbook read it. Add it to any `ansible_env_vars` the template already sets.
+
+Add `.galaxy/` to `.gitignore`.
 
 As the last play of the playbook, which sits one directory below the template (`playbooks/image.yml`):
 
@@ -61,4 +71,4 @@ to `release` PR. It needs an approval from someone other than its last pusher.
 
 ## Testing
 
-`rspec` covers the collector. CI also runs the role on Debian trixie (`test/`).
+`rspec` covers the collector. CI also runs shellcheck, and the role on Debian trixie (`test/`).
