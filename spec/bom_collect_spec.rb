@@ -93,6 +93,14 @@ RSpec.describe 'bom_collect.sh' do
     TXT
   end
 
+  it 'lists a gem home under a directory named specifications' do
+    image_file('opt/specifications/g/specifications/rake-13.2.1.gemspec')
+    _out, err, status = collect
+
+    expect(status).to be_success, err
+    expect(bom('gems.txt')).to eq("# /opt/specifications/g\nrake-13.2.1\n")
+  end
+
   it "asks each app's bundle, and no lockfile deeper than the app's own" do
     gems
     image_file('srv/app/Gemfile.lock')

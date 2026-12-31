@@ -45,7 +45,9 @@ ScanImage() {
 # another's installed gems is a fixture that gem ships, not something installed.
 GemHomes() {
   local homes home other
-  homes=$(ScanImage -type f -path '*/specifications/*.gemspec' | sed 's#/specifications/.*##' | sort -u)
+  # The home is what's left of the last specifications/, which a directory higher up may be called too.
+  homes=$(ScanImage -type f -path '*/specifications/*.gemspec' |
+    sed -nE 's#/specifications(/default)?/[^/]*\.gemspec$##p' | sort -u)
   while IFS= read -r home; do
     while IFS= read -r other; do
       [[ "${home}" != "${other}/gems/"* && "${home}" != "${other}/bundler/gems/"* ]] || continue 2
