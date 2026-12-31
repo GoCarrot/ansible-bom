@@ -19,7 +19,9 @@ jobs:
       - run:
           name: Install git
           command: apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client
-      - checkout
+      # test/run.sh installs the collection by cloning this checkout, and a blobless clone can't be cloned.
+      - checkout:
+          method: full
       - run: test/run.sh
 
 workflows:
