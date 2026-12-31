@@ -22,11 +22,37 @@ require 'tmpdir'
 # It changes the machine it runs on, so give it a throwaway Debian trixie container, as root,
 # with the packages the `integration` job in .circleci/config.yml installs.
 RSpec.describe 'teak.bom.collect on a Debian image' do
-  def run!(*command)
-    output, status = Open3.capture2e(*command)
+  # Things the test puts on the image, so it knows what the lists have to say about them.
+  GEM_HOME_DIR = '/opt/bom-probe-gems'
+  APP_DIR = '/srv/bom-probe'
+  NVM_DIR = '/opt/bom-probe-node'
+  TOKEN_LOCKFILE = "GEM\n  remote: https://s3cret-token@repo.fury.io/alexsc/\n"
+
+  def run!(*command, **options)
+    output, status = Open3.capture2e(*command, **options)
     raise "#{command.join(' ')} failed:\n#{output}" unless status.success?
 
     output
+  end
+
+  def plant_gem(workdir)
+    File.write(File.join(workdir, 'bom-probe.gemspec'), <<~GEMSPEC)
+      Gem::Specification.new do |s|
+        s.name = 'bom-probe'
+        s.version = '1.2.3'
+        s.summary = 'Something for the BOM to find'
+        s.authors = ['teak']
+        s.files = []
+      end
+    GEMSPEC
+    run!('gem', 'build', 'bom-probe.gemspec', chdir: workdir)
+    run!('gem', 'install', '--local', '--install-dir', GEM_HOME_DIR, 'bom-probe-1.2.3.gem', chdir: workdir)
+  end
+
+  def plant_app
+    FileUtils.mkdir_p(APP_DIR)
+    File.write(File.join(APP_DIR, 'Gemfile'), "source 'https://rubygems.org'\ngem 'rake'\n")
+    run!('bundle', 'lock', '--local', chdir: APP_DIR)
   end
 
   before(:context) do
@@ -44,48 +70,102 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
     @repo = Dir.mktmpdir('image-repo')
     FileUtils.cp_r(File.join(__dir__, 'packer'), @repo)
     run!('git', 'init', '-q', @repo)
-    File.write(File.join(@repo, 'Gemfile.lock'), "GEM\n  remote: https://s3cret-token@repo.fury.io/alexsc/\n")
+    File.write(File.join(@repo, 'Gemfile.lock'), TOKEN_LOCKFILE)
+
+    plant_gem(@repo)
+    plant_app
+    FileUtils.mkdir_p(File.join(NVM_DIR, '.nvm/versions/node/v22.17.1/bin'))
+    FileUtils.touch(File.join(NVM_DIR, '.nvm/versions/node/v22.17.1/bin/node'))
+
     run!('ansible-playbook', '-i', 'localhost,', '-c', 'local', File.join(@repo, 'packer/playbooks/image.yml'))
 
-    arch = run!('dpkg', '--print-architecture').strip
+    dpkg_arch = run!('dpkg', '--print-architecture').strip
+    @arch = dpkg_arch == 'amd64' ? 'x86_64' : dpkg_arch
     @bom = File.join(@repo, 'packer/manifests/bom')
-    @listed = File.join(@bom, arch == 'amd64' ? 'x86_64' : arch)
+    @listed = File.join(@bom, @arch)
   end
 
-  after(:context) { FileUtils.rm_rf(@repo) if @repo }
+  after(:context) { FileUtils.rm_rf([@repo, GEM_HOME_DIR, APP_DIR, NVM_DIR].compact) }
 
   def listed(file)
     File.readlines(File.join(@listed, file), chomp: true)
   end
 
-  it "lists the image's gems" do
-    expect(listed('gems.txt').grep(%r{\A(default/)?rake-})).not_to be_empty
+  def files_under(dir)
+    Dir.glob('**/*', File::FNM_DOTMATCH, base: dir).select { |f| File.file?(File.join(dir, f)) }.sort
   end
 
-  it "lists the image's Debian packages" do
-    expect(listed('debian_packages.txt').grep(/\Adpkg\t/)).not_to be_empty
+  # gems.txt as {home => gems}: a "# home" line, then what's installed there.
+  def listed_gems
+    listed('gems.txt').slice_before(/\A# /).to_h { |home, *gems| [home.delete_prefix('# '), gems.sort] }
   end
 
-  it "records the image's Ruby" do
-    expect(listed('ruby_versions.txt')).not_to be_empty
+  # The gems in the homes this Ruby loads from, which are the image's own.
+  def image_gems
+    homes = Gem.path.to_h do |home|
+      specs = File.join(home, 'specifications')
+      [home, Dir.glob(['*.gemspec', 'default/*.gemspec'], base: specs).map { |f| f.delete_suffix('.gemspec') }.sort]
+    end
+    homes.reject { |_home, gems| gems.empty? }
+  end
+
+  it 'leaves one directory, for this arch, holding these files and no others' do
+    expect(Dir.children(@bom)).to eq([@arch])
+    expect(files_under(@listed)).to eq(
+      %w[bundle.txt debian_packages.txt debian_source_packages.txt gems.txt node_versions.txt repo/Gemfile.lock
+         ruby_versions.txt]
+    )
+  end
+
+  it 'lists every gem in every gem home, and nothing else' do
+    expect(listed_gems).to eq(image_gems.merge(GEM_HOME_DIR => ['bom-probe-1.2.3']))
+  end
+
+  it "lists the Debian packages dpkg has, and nothing else" do
+    expect(listed('debian_packages.txt')).to eq(run!('dpkg-query', '--show').split("\n"))
+  end
+
+  it "lists each of their source packages once, and nothing else" do
+    sources = run!('dpkg-query', '--show', '-f', "${source:Package}\t${source:Version}\n").split("\n")
+
+    expect(listed('debian_source_packages.txt')).to match_array(sources.uniq)
+  end
+
+  it "records the image's Ruby and its version" do
+    # This test runs on it.
+    expect(listed('ruby_versions.txt')).to eq(["/usr/bin/ruby #{RUBY_VERSION}"])
+  end
+
+  it 'records Node installed by nvm' do
+    expect(listed('node_versions.txt')).to eq(["#{NVM_DIR}/.nvm/versions/node/v22.17.1/bin/node 22.17.1"])
+  end
+
+  it "records what each app's bundle holds" do
+    expect(listed('bundle.txt')).to eq(
+      ["# #{APP_DIR}", 'Gems included by the bundle:', "  * rake (#{Gem::Specification.find_by_name('rake').version})",
+       'Use `bundle info` to print more detailed information about a gem']
+    )
   end
 
   it 'removes orphaned packages before listing them' do
-    expect(listed('debian_packages.txt').grep(/\Afiglet/)).to be_empty
+    _output, status = Open3.capture2e('dpkg-query', '--status', 'figlet')
+
+    expect(status).not_to be_success
+    expect(listed('debian_packages.txt').grep(/\Afiglet/)).to eq([])
   end
 
   it 'leaves nothing behind in /tmp on the image' do
-    expect(Dir.glob('/tmp/teak-bom*')).to be_empty
+    expect(Dir.glob('/tmp/teak-bom*')).to eq([])
   end
 
-  it "copies the checkout's lockfile without its credential" do
-    expect(listed('repo/Gemfile.lock')).to include('  remote: https://repo.fury.io/alexsc/')
+  it "copies the checkout's lockfile, changed only by taking its credential out" do
+    expect(File.read(File.join(@listed, 'repo/Gemfile.lock'))).to eq(TOKEN_LOCKFILE.sub('s3cret-token@', ''))
   end
 
   it 'puts no credential anywhere in the directory that gets uploaded' do
-    files = Dir.glob('**/*', File::FNM_DOTMATCH, base: @bom).map { |f| File.join(@bom, f) }.select { |f| File.file?(f) }
+    holding = files_under(@bom).select { |f| File.binread(File.join(@bom, f)).include?('s3cret-token') }
 
-    expect(files).not_to be_empty
-    expect(files.select { |f| File.binread(f).include?('s3cret-token') }).to be_empty
+    expect(files_under(@bom)).not_to eq([])
+    expect(holding).to eq([])
   end
 end

@@ -184,15 +184,24 @@ RSpec.describe 'bom_collect.sh' do
     _out, err, status = collect
 
     expect(status).to be_success, err
-    expect(bom('gems.txt')).to include('fluentd-1.19.4')
-    expect(bom('node_versions.txt')).to include('22.17.1')
+    expect(bom('gems.txt')).to eq(<<~TXT)
+      # /opt/fluent
+      fluentd-1.19.4
+      # /opt/teak-configurator
+      config_o_mat-0.5.11
+      # /srv/app/vendor/bundle/ruby/3.3.0
+      rails-8.0.1
+      # /usr/lib/ruby/gems/3.3.0
+      default/json-2.6.3
+    TXT
+    expect(bom('node_versions.txt')).to eq("/root/.nvm/versions/node/v22.17.1/bin/node 22.17.1\n")
   end
 
   it 'fails the build when it finds no gems' do
     _out, err, status = collect
 
     expect(status).not_to be_success
-    expect(err).to include('no gems listed')
+    expect(err).to eq("bom: no gems listed\n")
   end
 
   it 'fails the build when it finds no Debian packages' do
@@ -201,16 +210,17 @@ RSpec.describe 'bom_collect.sh' do
     _out, err, status = collect
 
     expect(status).not_to be_success
-    expect(err).to include('no Debian packages')
+    expect(err).to eq("bom: no Debian packages listed\n")
   end
 
   it "fails the build when an app's bundle can't be listed" do
     gems
     image_file('srv/app/Gemfile.lock')
-    stub('bundle', 'exit 1')
-    _out, _err, status = collect
+    stub('bundle', 'echo "Could not find rails" >&2; exit 7')
+    _out, err, status = collect
 
-    expect(status).not_to be_success
+    expect(status.exitstatus).to eq(7)
+    expect(err).to eq("Could not find rails\n")
   end
 
   it "finds Debian's bundler when there is only the versioned name, as on thezoo" do

@@ -68,7 +68,7 @@ RSpec.describe 'bom_stage.sh' do
     expect(status).to be_success, err
     expect(staged_files).to eq(%w[gems.txt repo/.bundler-audit.yml repo/Gemfile.lock repo/package.json repo/yarn.lock])
     expect(staged('gems.txt')).to eq("image gems\n")
-    expect(staged('repo/yarn.lock')).to include('https://registry.yarnpkg.com/@babel/core.tgz')
+    expect(staged('repo/yarn.lock')).to eq("resolved \"https://registry.yarnpkg.com/@babel/core.tgz\"\n")
   end
 
   it 'leaves package.json out without a JavaScript lockfile' do
@@ -103,7 +103,9 @@ RSpec.describe 'bom_stage.sh' do
     expect(staged('repo/.yarnrc.yml')).to eq(
       "npmScopes:\n  gocarrot:\n    npmRegistryServer: \"https://npm.fury.io/alexsc/\"\n"
     )
-    expect(File.read(File.join(@repo, 'Gemfile.lock'))).to include('s3cret-token')
+    expect(File.read(File.join(@repo, 'Gemfile.lock'))).to eq(
+      "GEM\n  remote: https://s3cret-token@repo.fury.io/alexsc/\n  specs:\n"
+    )
   end
 
   # CircleCI keeps manifests/ as an artifact even when the build fails, so nothing unclean may land there.
@@ -124,7 +126,7 @@ RSpec.describe 'bom_stage.sh' do
       _out, err, status = stage
 
       expect(status).not_to be_success
-      expect(err).to include(message)
+      expect(err).to eq("bom: #{message}\n")
       expect(staged_files).to eq(%w[gems.txt])
       expect(Dir.children(@tmp)).to be_empty
     end
