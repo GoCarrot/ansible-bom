@@ -1,0 +1,34 @@
+---
+# Run this as the last play of the image build: it lists what's installed when it runs.
+- name: Remove the packages the image won't keep
+  # The command our templates run after ansible, so the BOM doesn't list what they remove.
+  ansible.builtin.command: >-
+    apt-get autoremove --purge -y
+    -o APT::AutoRemove::SuggestsImportant=false
+    -o APT::AutoRemove::RecommendsImportant=false
+  become: true
+
+- name: Collect the BOM
+  ansible.builtin.script: bom_collect.sh
+  become: true
+
+- name: Ask dpkg for the image's arch
+  ansible.builtin.command: dpkg --print-architecture
+  register: bom_dpkg_arch
+  changed_when: false
+
+- name: Download the BOM beside the Packer template
+  ansible.builtin.fetch:
+    src: /tmp/teak-bom.tar.gz
+    # Our manifests name arches as AWS does (x86_64), not as Debian does (amd64).
+    dest: "{{ playbook_dir }}/../manifests/bom/debian_{{ 'x86_64' if bom_dpkg_arch.stdout == 'amd64' else bom_dpkg_arch.stdout }}.tar.gz"
+    flat: true
+
+- name: Leave nothing behind on the image
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /tmp/teak-bom
+    - /tmp/teak-bom.tar.gz
+  become: true

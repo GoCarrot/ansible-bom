@@ -1,0 +1,6 @@
+---
+# The shape of an image build's playbook, run against the CI container.
+- hosts: all
+  become: yes
+  roles:
+    - teak.bom.collect

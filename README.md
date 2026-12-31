@@ -1,2 +1,61 @@
-# ansible-bom
-Ansible collection that gathers an image's bill of materials
+# teak.bom
+
+Ansible collection that gathers what's installed on an image while Packer builds it. The
+[buildomat orb](https://github.com/GoCarrot/buildomat-orb) uploads the result and tags the AMI with where it
+went.
+
+## Using it
+
+Paths are relative to the directory holding the Packer template.
+
+`requirements.yml`:
+
+```yaml
+collections:
+  - name: https://github.com/GoCarrot/ansible-bom.git
+    type: git
+    version: release
+```
+
+On the template's ansible provisioner, if it isn't there already:
+
+```hcl
+galaxy_file = "${path.root}/requirements.yml"
+```
+
+As the last play of the playbook, which sits one directory below the template (`playbooks/image.yml`):
+
+```yaml
+- hosts: all
+  become: yes
+  roles:
+    - teak.bom.collect
+```
+
+On the CircleCI side, `enforce_bom: true` on `generate-continue` or `packer-build` (buildomat 0.1.21 or later)
+fails a build that made an AMI without a BOM.
+
+## What it leaves
+
+`manifests/bom/debian_<arch>.tar.gz` beside the template. `<arch>` is the template's name for it, which the
+manifest records as `custom_data.arch`: `x86_64` or `arm64`. The orb finds the BOM by that name.
+
+| File | Holds |
+|---|---|
+| `debian_packages.txt`, `debian_source_packages.txt` | dpkg's list, by binary and by source package |
+| `gems.txt` | every gem in every gem home on the image |
+| `bundle.txt` | `bundle list` for each `/srv/*/Gemfile.lock` |
+| `ruby_versions.txt` | `/usr/local/bin/ruby` and `/usr/bin/ruby` |
+| `node_versions.txt` | Node installed by nvm; Debian's is in the package list |
+
+Before listing, the role runs `apt-get autoremove --purge`, as our templates do after Ansible. The build fails
+if it finds no Debian packages or no gems.
+
+## Releasing
+
+Image builds follow the `release` branch, so merging to `main` changes nothing for them. Open a `main` to
+`release` PR to ship.
+
+## Testing
+
+`rspec` covers the collector. CI also runs the role on Debian trixie (`test/`).

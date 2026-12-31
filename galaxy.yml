@@ -1,0 +1,15 @@
+---
+namespace: teak
+name: bom
+version: 0.1.0
+readme: README.md
+authors:
+  - Teak.io, Inc. <ops@teak.io>
+description: Gathers an image's bill of materials during a Packer build.
+license:
+  - Apache-2.0
+repository: https://github.com/GoCarrot/ansible-bom
+build_ignore:
+  - .circleci
+  - spec
+  - test
