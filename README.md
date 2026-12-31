@@ -74,4 +74,4 @@ to `release` PR. It needs an approval from someone other than its last pusher.
 
 ## Testing
 
-`rspec` covers the collector and the staging script. CI also runs shellcheck, and the role on Debian trixie (`test/`).
+`rspec` covers the collector and the staging script. CI also runs shellcheck, and an integration test that runs the role on Debian trixie (`integration/`).
