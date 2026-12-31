@@ -17,12 +17,36 @@
   register: bom_dpkg_arch
   changed_when: false
 
-- name: Download the BOM beside the Packer template
+- name: Make somewhere on this machine to download to
+  ansible.builtin.tempfile:
+    state: directory
+  register: bom_download
+  delegate_to: localhost
+  become: false
+
+- name: Download the BOM
   ansible.builtin.fetch:
     src: /tmp/teak-bom.tar.gz
-    # Our manifests name arches as AWS does (x86_64), not as Debian does (amd64).
-    dest: "{{ playbook_dir }}/../manifests/bom/debian_{{ 'x86_64' if bom_dpkg_arch.stdout == 'amd64' else bom_dpkg_arch.stdout }}.tar.gz"
+    dest: "{{ bom_download.path }}/bom.tar.gz"
     flat: true
+
+- name: Lay out what gets uploaded, beside the Packer template
+  # On this machine, which has the checkout the repo's lockfiles come from.
+  ansible.builtin.script:
+    cmd: bom_stage.sh {{ (bom_download.path ~ '/bom.tar.gz') | quote }} {{ (playbook_dir ~ '/../manifests/bom/' ~ bom_arch) | quote }}
+    chdir: "{{ playbook_dir }}"
+  vars:
+    # Our manifests name arches as AWS does (x86_64), not as Debian does (amd64).
+    bom_arch: "{{ 'x86_64' if bom_dpkg_arch.stdout == 'amd64' else bom_dpkg_arch.stdout }}"
+  delegate_to: localhost
+  become: false
+
+- name: Remove the download
+  ansible.builtin.file:
+    path: "{{ bom_download.path }}"
+    state: absent
+  delegate_to: localhost
+  become: false
 
 - name: Leave nothing behind on the image
   ansible.builtin.file:

@@ -1,8 +1,8 @@
 # teak.bom
 
-Ansible collection that gathers what's installed on an image while Packer builds it. The
-[buildomat orb](https://github.com/GoCarrot/buildomat-orb) uploads the result and tags the AMI with where it
-went.
+Ansible collection that gathers an image's bill of materials while Packer builds it: what's installed, and the
+repo's lockfiles. The [buildomat orb](https://github.com/GoCarrot/buildomat-orb) uploads the directory it leaves
+and tags the AMI with where it went.
 
 ## Using it
 
@@ -47,8 +47,9 @@ fails a build that made an AMI without a BOM.
 
 ## What it leaves
 
-`manifests/bom/debian_<arch>.tar.gz` beside the template. `<arch>` is the template's name for it, which the
-manifest records as `custom_data.arch`: `x86_64` or `arm64`. The orb finds the BOM by that name.
+`manifests/bom/<arch>/` beside the template. `<arch>` is the template's name for it, which the manifest records as
+`custom_data.arch`: `x86_64` or `arm64`. The orb uploads each directory, as it is, for the AMI of that arch. What's
+in it is up to this collection.
 
 | File | Holds |
 |---|---|
@@ -57,12 +58,14 @@ manifest records as `custom_data.arch`: `x86_64` or `arm64`. The orb finds the B
 | `bundle.txt` | `bundle list` for each `/srv/*/Gemfile.lock` |
 | `ruby_versions.txt` | `/usr/local/bin/ruby` and `/usr/bin/ruby` |
 | `node_versions.txt` | Node installed by nvm; Debian's is in the package list |
+| `repo/` | `Gemfile.lock`, `yarn.lock`, `package-lock.json`, `.bundler-audit.yml`, `.yarnrc.yml`, and `package.json` beside a JavaScript lockfile |
 
 Before listing, the role runs `apt-get autoremove --purge`, as our templates do after Ansible. The build fails
 if it finds no Debian packages or no gems.
 
-The orb strips credentials only from the repo files it uploads beside the tarball. The tarball goes up as it
-is, so nothing in it may name a package server: no lockfiles, no package manager config.
+`repo/` comes from the root of the git checkout Ansible runs from. `user:token@` in URLs and `npmAuth*` lines are
+stripped from those copies, and a credential that survives fails the build. Nothing else is stripped, so anything
+added to the directory has to be clean already.
 
 ## Releasing
 
@@ -71,4 +74,4 @@ to `release` PR. It needs an approval from someone other than its last pusher.
 
 ## Testing
 
-`rspec` covers the collector. CI also runs shellcheck, and the role on Debian trixie (`test/`).
+`rspec` covers the collector and the staging script. CI also runs shellcheck, and the role on Debian trixie (`test/`).

@@ -11,14 +11,17 @@ apt-mark auto figlet
 git config --global --add safe.directory "$PWD/.git"
 ansible-galaxy collection install "git+file://$PWD/.git,$(git rev-parse HEAD)"
 
-rm -rf test/packer/manifests
-ansible-playbook -i localhost, -c local test/packer/playbooks/image.yml
+# A checkout of its own, with a lockfile that names a package server by token.
+repo=$(mktemp -d)
+cp -R test/packer "${repo}/packer"
+git init -q "${repo}"
+printf 'GEM\n  remote: https://s3cret-token@repo.fury.io/alexsc/\n' >"${repo}/Gemfile.lock"
+ansible-playbook -i localhost, -c local "${repo}/packer/playbooks/image.yml"
 
 arch=$(dpkg --print-architecture)
 [[ "${arch}" != amd64 ]] || arch=x86_64
-bom=test/packer/manifests/bom/debian_${arch}.tar.gz
-listed=$(mktemp -d)
-tar -xzf "${bom}" -C "${listed}"
+bom=${repo}/packer/manifests/bom
+listed=${bom}/${arch}
 
 grep -q '^rake-' <(sed 's#^default/##' "${listed}/gems.txt")
 grep -q '^dpkg' "${listed}/debian_packages.txt"
@@ -29,4 +32,9 @@ if grep -q '^figlet' "${listed}/debian_packages.txt"; then
   exit 1
 fi
 [[ ! -e /tmp/teak-bom && ! -e /tmp/teak-bom.tar.gz ]]
-echo "ok: ${bom}"
+grep -qx '  remote: https://repo.fury.io/alexsc/' "${listed}/repo/Gemfile.lock"
+if grep -r s3cret-token "${bom}"; then
+  echo "a token reached the directory that gets uploaded" >&2
+  exit 1
+fi
+echo "ok: ${arch}"
