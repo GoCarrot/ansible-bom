@@ -1,0 +1,15 @@
+---
+# The shape of an image build's playbook, run against the CI container. The BOM is the last play, and an
+# earlier one has already added to it.
+- hosts: all
+  become: yes
+  roles:
+    - bom_probe
+
+- hosts: all
+  become: yes
+  pre_tasks:
+    - ansible.builtin.set_fact:
+        bom_extensions: "{{ bom_extensions | default([]) + ['bom/probe.py'] }}"
+  roles:
+    - teak.bom.collect
