@@ -339,4 +339,59 @@ RSpec.describe 'bom_collect.py' do
     expect(status).not_to be_success
     expect(err).to eq("bom: section 'gems' is already taken\n")
   end
+
+  it 'refuses an extension that registers nothing' do
+    gems
+    extension('000_forgot.py', "def python_packages():\n    return []\n")
+    _out, err, status = collect
+
+    expect(status).not_to be_success
+    expect(err).to eq("bom: extension 000_forgot.py registered no section\n")
+  end
+
+  it 'refuses @section without a name, even beside one that has its own' do
+    gems
+    extension('000_mixed.py', <<~PYTHON)
+      from bom_collect import section
+
+
+      @section("python_packages")
+      def python_packages():
+          return []
+
+
+      @section
+      def nginx_modules():
+          return []
+    PYTHON
+    _out, err, status = collect
+
+    expect(status).not_to be_success
+    expect(err).to eq(%(bom: @section needs a name: @section("...")\n))
+  end
+
+  it 'loads an extension that defines a dataclass with postponed annotations' do
+    gems
+    extension('000_tools.py', <<~PYTHON)
+      from __future__ import annotations
+
+      from dataclasses import asdict, dataclass
+
+      from bom_collect import section
+
+
+      @dataclass
+      class Tool:
+          name: str
+
+
+      @section("tools")
+      def tools():
+          return [asdict(Tool("jq"))]
+    PYTHON
+    _out, err, status = collect
+
+    expect(status).to be_success, err
+    expect(bom('tools')).to eq([{ 'name' => 'jq' }])
+  end
 end

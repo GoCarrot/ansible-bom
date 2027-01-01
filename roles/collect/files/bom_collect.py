@@ -39,6 +39,10 @@ SECTIONS = {}
 
 def section(name):
     """Registers the function that lists what bom.json holds under name."""
+    if not isinstance(name, str):
+        # A bare @section would register nothing, without a word.
+        fail('@section needs a name: @section("...")')
+
     def register(lister):
         if name in SECTIONS:
             fail(f"section {name!r} is already taken")
@@ -196,7 +200,13 @@ def load_extensions():
     for file in sorted(os.listdir(directory)) if directory else []:
         # Named loader and all, so a file is loaded whatever it's called.
         loader = importlib.machinery.SourceFileLoader(f"bom_extension_{file}", os.path.join(directory, file))
-        loader.exec_module(importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader)))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        # dataclasses, among others, look a module up by name while it's being defined.
+        sys.modules[loader.name] = module
+        taken = len(SECTIONS)
+        loader.exec_module(module)
+        if len(SECTIONS) == taken:
+            fail(f"extension {file} registered no section")
 
 
 def collect():

@@ -97,29 +97,31 @@ def python_packages():
     return json.loads(output(["pip", "list", "--format=json"]))
 ```
 
-List the files in `bom_extensions`, relative to the playbook:
+Append the file to `bom_extensions`, relative to the playbook:
 
 ```yaml
 - hosts: all
   become: yes
-  vars:
-    bom_extensions:
-      - bom/python_packages.py
+  pre_tasks:
+    - ansible.builtin.set_fact:
+        bom_extensions: "{{ bom_extensions | default([]) + ['bom/python_packages.py'] }}"
   roles:
     - teak.bom.collect
 ```
 
-A role that brings its own extension appends it with `set_fact`, and has to run before `teak.bom.collect`:
+A role that brings its own extension appends it the same way, with its own path, and has to run before
+`teak.bom.collect`:
 
 ```yaml
 - ansible.builtin.set_fact:
     bom_extensions: "{{ bom_extensions | default([]) + [role_path ~ '/files/nginx_modules.py'] }}"
 ```
 
-Set the list in play `vars`, as above. Set as a parameter of the role, it hides what other roles appended.
+Always append. A list set in `vars` is ignored once an earlier play has appended to it, and one set as a parameter of
+the role hides whatever was appended.
 
-An extension runs as root on the image, under its `python3`. `output` runs a command and fails
-the build if the command fails. Taking a name that's already used fails the build too.
+An extension runs as root on the image, under its `python3`. `output` runs a command and fails the build if the command
+fails. A file that registers nothing fails the build, and so does taking a name that's already used.
 
 ## Releasing
 
