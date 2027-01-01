@@ -1,0 +1,3 @@
+---
+# Python files that each add sections to bom.json. Paths are on this machine, relative to the playbook.
+bom_extensions: []

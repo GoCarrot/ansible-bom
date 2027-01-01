@@ -81,6 +81,46 @@ if it finds no Debian packages or no gems.
 stripped from those copies, and a credential that survives fails the build. Nothing else is stripped, so anything
 added to the directory has to be clean already.
 
+## Adding your own sections
+
+The keys above are a registry. An extension is a Python file that registers a function; what it returns goes in
+`bom.json` under the name it gave.
+
+```python
+import json
+
+from bom_collect import output, section
+
+
+@section("python_packages")
+def python_packages():
+    return json.loads(output(["pip", "list", "--format=json"]))
+```
+
+List the files in `bom_extensions`, relative to the playbook:
+
+```yaml
+- hosts: all
+  become: yes
+  vars:
+    bom_extensions:
+      - bom/python_packages.py
+  roles:
+    - teak.bom.collect
+```
+
+A role that brings its own extension appends it with `set_fact`, and has to run before `teak.bom.collect`:
+
+```yaml
+- ansible.builtin.set_fact:
+    bom_extensions: "{{ bom_extensions | default([]) + [role_path ~ '/files/nginx_modules.py'] }}"
+```
+
+Set the list in play `vars`, as above. Set as a parameter of the role, it hides what other roles appended.
+
+An extension runs as root on the image, under its `python3`. `output` runs a command and fails
+the build if the command fails. Taking a name that's already used fails the build too.
+
 ## Releasing
 
 Image builds follow the `release` branch, so merging to `main` changes nothing for them. To ship, open a `main`

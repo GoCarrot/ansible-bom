@@ -8,8 +8,28 @@
     -o APT::AutoRemove::RecommendsImportant=false
   become: true
 
+- name: Make somewhere on the image for the extensions
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: teak-bom-extensions.
+  register: bom_extension_dir
+  become: true
+
+- name: Copy the extensions to the image
+  # Numbered, so two files with one name don't land on each other.
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ bom_extension_dir.path }}/{{ '%03d' | format(bom_extension_index) }}_{{ item | basename }}"
+    mode: "0644"
+  loop: "{{ bom_extensions }}"
+  loop_control:
+    index_var: bom_extension_index
+  become: true
+
 - name: Collect the BOM
   ansible.builtin.script: bom_collect.py
+  environment:
+    BOM_EXTENSIONS: "{{ bom_extension_dir.path }}"
   become: true
 
 - name: Ask dpkg for the image's arch
@@ -55,4 +75,5 @@
   loop:
     - /tmp/teak-bom
     - /tmp/teak-bom.tar.gz
+    - "{{ bom_extension_dir.path }}"
   become: true

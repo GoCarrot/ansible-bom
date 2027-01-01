@@ -27,6 +27,7 @@ RSpec.describe 'bom_collect.py' do
       @root = File.join(dir, 'image')
       @bin = File.join(dir, 'bin')
       @out = File.join(dir, 'teak-bom')
+      @extensions = File.join(dir, 'extensions')
       FileUtils.mkdir_p([@root, @bin])
 
       dpkg(%w[libssl3:arm64 3.5.0-1 openssl 3.5.0-1 installed], %w[openssl 3.5.0-1 openssl 3.5.0-1 installed])
@@ -55,6 +56,11 @@ RSpec.describe 'bom_collect.py' do
 
   def gem_entry(home, name, version, platform: 'ruby', default: false)
     { 'home' => home, 'name' => name, 'version' => version, 'platform' => platform, 'default' => default }
+  end
+
+  def extension(name, body)
+    FileUtils.mkdir_p(@extensions)
+    File.write(File.join(@extensions, name), body)
   end
 
   def image_file(path, body = '')
@@ -102,6 +108,7 @@ RSpec.describe 'bom_collect.py' do
 
   def collect
     env = { 'BOM_ROOT' => @root, 'BOM_OUT' => @out, 'PATH' => "#{@bin}:#{ENV.fetch('PATH')}" }
+    env['BOM_EXTENSIONS'] = @extensions if File.directory?(@extensions)
     Open3.capture3(env, 'python3', COLLECT)
   end
 
@@ -296,5 +303,40 @@ RSpec.describe 'bom_collect.py' do
 
     expect(status).to be_success, err
     expect(bom('bundles').map { |gem| gem['name'] }).to eq(['versioned'])
+  end
+
+  it 'adds the section an extension registers, after ours' do
+    gems
+    extension('000_python.py', <<~PYTHON)
+      from bom_collect import output, section
+
+
+      @section("python_packages")
+      def python_packages():
+          return output(["echo", "ansible boto3"]).split()
+    PYTHON
+    _out, err, status = collect
+
+    expect(status).to be_success, err
+    expect(JSON.parse(File.read(File.join(@out, 'bom.json'))).keys).to eq(
+      %w[debian_packages gems bundles rubies nodes python_packages]
+    )
+    expect(bom('python_packages')).to eq(%w[ansible boto3])
+  end
+
+  it 'refuses an extension that takes a section name already in use' do
+    gems
+    extension('000_mine.py', <<~PYTHON)
+      from bom_collect import section
+
+
+      @section("gems")
+      def mine():
+          return []
+    PYTHON
+    _out, err, status = collect
+
+    expect(status).not_to be_success
+    expect(err).to eq("bom: section 'gems' is already taken\n")
   end
 end

@@ -15,8 +15,12 @@
 # limitations under the License.
 
 """Runs as root on the image packer is building. Writes what's installed to $BOM_OUT/bom.json and tars
-it for the role to download."""
+it for the role to download.
 
+Each key of bom.json is a section. An extension is a Python file, in $BOM_EXTENSIONS, that registers more."""
+
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -28,6 +32,19 @@ import tarfile
 # Prefixes every path read. Empty on a real image; specs point it at a fake one.
 ROOT = os.environ.get("BOM_ROOT", "")
 OUT = os.environ.get("BOM_OUT") or "/tmp/teak-bom"
+
+# bom.json's keys, each with the function that lists what goes under it.
+SECTIONS = {}
+
+
+def section(name):
+    """Registers the function that lists what bom.json holds under name."""
+    def register(lister):
+        if name in SECTIONS:
+            fail(f"section {name!r} is already taken")
+        SECTIONS[name] = lister
+        return lister
+    return register
 
 
 def fail(message):
@@ -48,6 +65,7 @@ def output(command, **options):
     return result.stdout
 
 
+@section("debian_packages")
 def debian_packages():
     fields = "${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\t${db:Status-Status}\n"
     rows = [line.split("\t") for line in output(["dpkg-query", "--show", "-f", fields]).splitlines()]
@@ -98,6 +116,7 @@ def read_gem(path):
 
 
 # Read off disk: `gem list` adds the default gems of the Ruby running it to whatever home it's pointed at.
+@section("gems")
 def gems():
     listed = []
     for home in gem_homes():
@@ -134,6 +153,7 @@ def bundle_command(app):
 
 
 # The gem homes don't show git sourced gems, so ask each app's bundle too.
+@section("bundles")
 def bundles():
     listed = []
     srv = f"{ROOT}/srv"
@@ -152,6 +172,7 @@ def bundles():
     return listed
 
 
+@section("rubies")
 def rubies():
     listed = []
     for path in ("/usr/local/bin/ruby", "/usr/bin/ruby"):
@@ -160,6 +181,7 @@ def rubies():
     return listed
 
 
+@section("nodes")
 def nodes():
     """Node from nvm. Debian's is in the package list already."""
     directories = scan_image("-type", "d", "-path", "*/.nvm/versions/node/v*", "-prune")
@@ -167,6 +189,14 @@ def nodes():
         {"path": f"{on_image(directory)}/bin/node", "version": directory.rsplit("/v", 1)[1]}
         for directory in sorted(directories)
     ]
+
+
+def load_extensions():
+    directory = os.environ.get("BOM_EXTENSIONS")
+    for file in sorted(os.listdir(directory)) if directory else []:
+        # Named loader and all, so a file is loaded whatever it's called.
+        loader = importlib.machinery.SourceFileLoader(f"bom_extension_{file}", os.path.join(directory, file))
+        loader.exec_module(importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader)))
 
 
 def collect():
@@ -178,13 +208,8 @@ def collect():
         os.remove(tarball)
     os.makedirs(OUT)
 
-    bom = {
-        "debian_packages": debian_packages(),
-        "gems": gems(),
-        "bundles": bundles(),
-        "rubies": rubies(),
-        "nodes": nodes(),
-    }
+    load_extensions()
+    bom = {name: lister() for name, lister in SECTIONS.items()}
     with open(f"{OUT}/bom.json", "w", encoding="utf-8") as file:
         json.dump(bom, file, indent=2)
         file.write("\n")
@@ -194,4 +219,6 @@ def collect():
 
 
 if __name__ == "__main__":
+    # An extension's `from bom_collect import section` has to reach this registry, not a second copy.
+    sys.modules["bom_collect"] = sys.modules[__name__]
     collect()

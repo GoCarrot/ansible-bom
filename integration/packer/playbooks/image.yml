@@ -2,5 +2,9 @@
 # The shape of an image build's playbook, run against the CI container.
 - hosts: all
   become: yes
+  vars:
+    bom_extensions:
+      - bom/probe.py
   roles:
+    - bom_probe
     - teak.bom.collect

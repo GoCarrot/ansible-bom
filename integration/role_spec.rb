@@ -180,6 +180,12 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
     expect(bom('bundles')).to eq([{ 'app' => APP_DIR, 'name' => 'rake', 'version' => rake, 'revision' => nil }])
   end
 
+  it "carries the sections that the playbook's and a role's extensions register" do
+    # Both files are called probe.py.
+    expect(bom('probe_from_playbook')).to eq(['playbook'])
+    expect(bom('probe_from_role')).to eq(['role'])
+  end
+
   it 'removes orphaned packages before listing them' do
     _output, status = Open3.capture2e('dpkg-query', '--status', 'figlet')
 
