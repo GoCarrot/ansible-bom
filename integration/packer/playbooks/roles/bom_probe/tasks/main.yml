@@ -1,0 +1,4 @@
+---
+# A role that adds to the BOM. set_fact, so role_path is this role's and not teak.bom.collect's.
+- ansible.builtin.set_fact:
+    bom_extensions: "{{ bom_extensions | default([]) + [role_path ~ '/files/probe.py'] }}"

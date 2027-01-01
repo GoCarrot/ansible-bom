@@ -1,0 +1,79 @@
+---
+# Run this as the last play of the image build: it lists what's installed when it runs.
+- name: Remove the packages the image won't keep
+  # The command our templates run after ansible, so the BOM doesn't list what they remove.
+  ansible.builtin.command: >-
+    apt-get autoremove --purge -y
+    -o APT::AutoRemove::SuggestsImportant=false
+    -o APT::AutoRemove::RecommendsImportant=false
+  become: true
+
+- name: Make somewhere on the image for the extensions
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: teak-bom-extensions.
+  register: bom_extension_dir
+  become: true
+
+- name: Copy the extensions to the image
+  # Numbered, so two files with one name don't land on each other.
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ bom_extension_dir.path }}/{{ '%03d' | format(bom_extension_index) }}_{{ item | basename }}"
+    mode: "0644"
+  loop: "{{ bom_extensions }}"
+  loop_control:
+    index_var: bom_extension_index
+  become: true
+
+- name: Collect the BOM
+  ansible.builtin.script: bom_collect.py
+  environment:
+    BOM_EXTENSIONS: "{{ bom_extension_dir.path }}"
+  become: true
+
+- name: Ask dpkg for the image's arch
+  ansible.builtin.command: dpkg --print-architecture
+  register: bom_dpkg_arch
+  changed_when: false
+
+- name: Make somewhere on this machine to download to
+  ansible.builtin.tempfile:
+    state: directory
+  register: bom_download
+  delegate_to: localhost
+  become: false
+
+- name: Download the BOM
+  ansible.builtin.fetch:
+    src: /tmp/teak-bom.tar.gz
+    dest: "{{ bom_download.path }}/bom.tar.gz"
+    flat: true
+
+- name: Lay out what gets uploaded, beside the Packer template
+  # On this machine, which has the checkout the repo's lockfiles come from.
+  ansible.builtin.script:
+    cmd: bom_stage.sh {{ (bom_download.path ~ '/bom.tar.gz') | quote }} {{ (playbook_dir ~ '/../manifests/bom/' ~ bom_arch) | quote }}
+    chdir: "{{ playbook_dir }}"
+  vars:
+    # Our manifests name arches as AWS does (x86_64), not as Debian does (amd64).
+    bom_arch: "{{ 'x86_64' if bom_dpkg_arch.stdout == 'amd64' else bom_dpkg_arch.stdout }}"
+  delegate_to: localhost
+  become: false
+
+- name: Remove the download
+  ansible.builtin.file:
+    path: "{{ bom_download.path }}"
+    state: absent
+  delegate_to: localhost
+  become: false
+
+- name: Leave nothing behind on the image
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /tmp/teak-bom
+    - /tmp/teak-bom.tar.gz
+    - "{{ bom_extension_dir.path }}"
+  become: true
