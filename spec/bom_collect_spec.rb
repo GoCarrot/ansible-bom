@@ -17,6 +17,7 @@
 require 'fileutils'
 require 'json'
 require 'open3'
+require 'time'
 require 'tmpdir'
 
 RSpec.describe 'bom_collect.py' do
@@ -106,8 +107,9 @@ RSpec.describe 'bom_collect.py' do
     gemspec('usr/local/lib/ruby/gems/4.0.0/specifications/default/json-2.18.3.gemspec')
   end
 
-  def collect
+  def collect(**build)
     env = { 'BOM_ROOT' => @root, 'BOM_OUT' => @out, 'PATH' => "#{@bin}:#{ENV.fetch('PATH')}" }
+    build.each { |name, value| env["BOM_BUILD_#{name.upcase}"] = value }
     env['BOM_EXTENSIONS'] = @extensions if File.directory?(@extensions)
     Open3.capture3(env, 'python3', COLLECT)
   end
@@ -394,6 +396,25 @@ RSpec.describe 'bom_collect.py' do
     expect(err).to include('a credential survived in the origin URL of /srv/app/.git')
   end
 
+  it 'records what built the image, and when' do
+    gems
+    _out, err, status = collect(service: 'carrot', image: 'carrot-x86', branch: 'develop', commit: 'd' * 40)
+
+    expect(status).to be_success, err
+    built = bom('build')
+    expect(built).to include('service' => 'carrot', 'image' => 'carrot-x86', 'branch' => 'develop', 'commit' => 'd' * 40)
+    expect(built['built_at']).to match(/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\z/)
+    expect(Time.parse(built['built_at'])).to be_within(60).of(Time.now)
+  end
+
+  it 'leaves null what the build was not told, as outside CI, and an empty value too' do
+    gems
+    _out, err, status = collect(service: '', branch: 'main')
+
+    expect(status).to be_success, err
+    expect(bom('build')).to include('service' => nil, 'image' => nil, 'branch' => 'main', 'commit' => nil)
+  end
+
   it 'adds the section an extension registers, after ours' do
     gems
     extension('000_python.py', <<~PYTHON)
@@ -408,7 +429,7 @@ RSpec.describe 'bom_collect.py' do
 
     expect(status).to be_success, err
     expect(JSON.parse(File.read(File.join(@out, 'bom.json'))).keys).to eq(
-      %w[debian_packages gems bundles rubies nodes checkouts python_packages]
+      %w[debian_packages gems bundles rubies nodes checkouts build python_packages]
     )
     expect(bom('python_packages')).to eq(%w[ansible boto3])
   end

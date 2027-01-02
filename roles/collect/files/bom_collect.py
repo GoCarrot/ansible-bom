@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 
 # Prefixes every path read. Empty on a real image; specs point it at a fake one.
 ROOT = os.environ.get("BOM_ROOT", "")
@@ -240,6 +241,17 @@ def checkouts():
         listed.append({"path": on_image(os.path.dirname(git_dir)), "revision": revision, "branch": branch,
                        "remote": origin_of(git_dir)})
     return listed
+
+
+@section("build")
+def build():
+    """What built the image, from what the role passed in. Null for a value the build didn't have, as when it
+    isn't running in CI; built_at is when this ran, UTC."""
+    def given(name):
+        return os.environ.get(f"BOM_BUILD_{name}") or None
+
+    return {"service": given("SERVICE"), "image": given("IMAGE"), "branch": given("BRANCH"),
+            "commit": given("COMMIT"), "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
 
 
 def load_extensions():

@@ -17,6 +17,7 @@
 require 'fileutils'
 require 'json'
 require 'open3'
+require 'time'
 require 'tmpdir'
 
 # The integration test: installs the collection from this checkout and runs the role for real.
@@ -102,7 +103,10 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
     FileUtils.mkdir_p(File.join(NVM_DIR, '.nvm/versions/node/v22.17.1/bin'))
     FileUtils.touch(File.join(NVM_DIR, '.nvm/versions/node/v22.17.1/bin/node'))
 
-    run!('ansible-playbook', '-i', 'localhost,', '-c', 'local', File.join(@repo, 'packer/playbooks/image.yml'))
+    # As CircleCI and Packer set them for a build.
+    ci = { 'CIRCLE_PROJECT_REPONAME' => 'bom-probe', 'CIRCLE_BRANCH' => 'develop', 'CIRCLE_SHA1' => 'e' * 40 }
+    run!(ci, 'ansible-playbook', '-i', 'localhost,', '-c', 'local', '-e', 'packer_build_name=probe-image',
+         File.join(@repo, 'packer/playbooks/image.yml'))
 
     dpkg_arch = run!('dpkg', '--print-architecture').strip
     @arch = dpkg_arch == 'amd64' ? 'x86_64' : dpkg_arch
@@ -189,6 +193,13 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
       { 'path' => APP_DIR, 'revision' => run!('git', '-C', APP_DIR, 'rev-parse', 'HEAD').strip, 'branch' => 'release',
         'remote' => 'https://github.com/GoCarrot/bom-probe.git' }
     )
+  end
+
+  it 'records what built the image, from the CI environment and the name Packer gives the build' do
+    expect(bom('build')).to include(
+      'service' => 'bom-probe', 'image' => 'probe-image', 'branch' => 'develop', 'commit' => 'e' * 40
+    )
+    expect(Time.parse(bom('build').fetch('built_at'))).to be_within(600).of(Time.now)
   end
 
   it "carries the sections that the playbook's and a role's extensions register" do

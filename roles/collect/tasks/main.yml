@@ -30,6 +30,12 @@
   ansible.builtin.script: bom_collect.py
   environment:
     BOM_EXTENSIONS: "{{ bom_extension_dir.path }}"
+    # What CircleCI says about the build, read here because the script runs as root on the image.
+    BOM_BUILD_SERVICE: "{{ lookup('ansible.builtin.env', 'CIRCLE_PROJECT_REPONAME') }}"
+    BOM_BUILD_BRANCH: "{{ lookup('ansible.builtin.env', 'CIRCLE_BRANCH') }}"
+    BOM_BUILD_COMMIT: "{{ lookup('ansible.builtin.env', 'CIRCLE_SHA1') }}"
+    # Packer's name for the build, which tells apart the images one repo makes.
+    BOM_BUILD_IMAGE: "{{ packer_build_name | default('') }}"
   become: true
 
 - name: Ask dpkg for the image's arch
