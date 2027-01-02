@@ -26,10 +26,39 @@
     index_var: bom_extension_index
   become: true
 
+- name: Find the checkout the image is built from
+  # On this machine, as the lockfiles are: the BOM names the template's directory in it.
+  ansible.builtin.command: git rev-parse --show-toplevel
+  args:
+    chdir: "{{ playbook_dir }}"
+  register: bom_checkout
+  changed_when: false
+  delegate_to: localhost
+  become: false
+
+- name: Read what the build was told about itself
+  # Every BOM_BUILD_* variable of this machine's environment, whatever its name: the script runs as root on the image
+  # and only gets what the role passes it.
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |-
+        import json, os
+        print(json.dumps({k: v for k, v in os.environ.items() if k.startswith("BOM_BUILD_")}))
+  register: bom_build_given
+  changed_when: false
+  delegate_to: localhost
+  become: false
+
 - name: Collect the BOM
   ansible.builtin.script: bom_collect.py
-  environment:
-    BOM_EXTENSIONS: "{{ bom_extension_dir.path }}"
+  environment: "{{ bom_build_given.stdout | from_json | combine(bom_collect_environment) }}"
+  vars:
+    bom_collect_environment:
+      BOM_EXTENSIONS: "{{ bom_extension_dir.path }}"
+      # The template's directory in the repo, which tells apart the images one repo makes.
+      BOM_BUILD_IMAGE: "{{ (playbook_dir ~ '/..') | realpath | relpath(bom_checkout.stdout) }}"
   become: true
 
 - name: Ask dpkg for the image's arch

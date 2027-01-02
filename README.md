@@ -66,6 +66,7 @@ in it is up to this collection.
 | `rubies` | `path`, `version` | `/usr/local/bin/ruby` and `/usr/bin/ruby` |
 | `nodes` | `path`, `version` | Node installed by nvm; Debian's is in `debian_packages` |
 | `checkouts` | `path`, `revision`, `branch`, `remote` | every git checkout on the image. `revision` is HEAD's commit, and `branch` null when HEAD is detached. Both are read from `.git`, so git needn't be installed. `remote` is `origin`'s URL, without any `user:token@`. A `.git` that is a file, as in a submodule or a worktree, isn't listed. `revision` and `remote` are null when the checkout has none |
+| `build` | `service`, `image`, `branch`, `commit`, `built_at`, and any other the build sets | what built the image: every `BOM_BUILD_<NAME>` variable in the build's environment, as `<name>` lowercased, so a build can record whatever it finds useful (`BOM_BUILD_TEAM=core` gives `team`). `service`, `branch` and `commit` are set by buildomat's `packer-build` from CircleCI's variables (from 0.1.22), and `image` is the directory of the Packer template in the repo (`packer`, `language_images/ruby33`, `.` for one at the root), which tells apart the images one repo makes; the role sets `image`, whatever `BOM_BUILD_IMAGE` says. Each of those four is null when the build wasn't told (a build outside CI), and so is a variable set empty. `built_at` is UTC, when the BOM was collected, and isn't taken from a variable |
 
 A gemspec RubyGems didn't write is listed by its filename, with `version` and `platform` null.
 
