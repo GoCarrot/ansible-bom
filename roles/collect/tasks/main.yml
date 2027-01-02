@@ -57,8 +57,7 @@
   vars:
     bom_collect_environment:
       BOM_EXTENSIONS: "{{ bom_extension_dir.path }}"
-      # The template's directory in the repo, which tells apart the images one repo makes. Packer's own name for the
-      # build is "debian" for every template of ours. The role's, whatever BOM_BUILD_IMAGE says.
+      # The template's directory in the repo, which tells apart the images one repo makes.
       BOM_BUILD_IMAGE: "{{ (playbook_dir ~ '/..') | realpath | relpath(bom_checkout.stdout) }}"
   become: true
 
