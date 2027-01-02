@@ -245,15 +245,17 @@ def checkouts():
 
 @section("build")
 def build():
-    """What built the image, from what the role passed in: BOM_BUILD_SERVICE, BOM_BUILD_IMAGE, BOM_BUILD_BRANCH and
-    BOM_BUILD_COMMIT. Null for a value the build didn't have, as when it isn't running in CI; built_at is when this
-    ran, UTC."""
-    def given(name):
-        return os.environ.get(name) or None
-
-    return {"service": given("BOM_BUILD_SERVICE"), "image": given("BOM_BUILD_IMAGE"),
-            "branch": given("BOM_BUILD_BRANCH"), "commit": given("BOM_BUILD_COMMIT"),
-            "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    """What built the image, from what the role passed in: every BOM_BUILD_<NAME> variable, as <name> lowercased, so
+    a build can record what it finds useful. service, image, branch and commit are always there, null when the build
+    didn't have one (as outside CI); an empty value counts as not given. built_at, when this ran in UTC, and image
+    are the role's and win over a variable of the same name."""
+    prefix = "BOM_BUILD_"
+    given = {name[len(prefix):].lower(): value for name, value in sorted(os.environ.items())
+             if name.startswith(prefix) and len(name) > len(prefix) and value}
+    built = {"service": None, "image": None, "branch": None, "commit": None}
+    built.update(given)
+    built["built_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return built
 
 
 def load_extensions():

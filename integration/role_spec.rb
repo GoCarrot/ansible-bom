@@ -104,7 +104,8 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
     FileUtils.touch(File.join(NVM_DIR, '.nvm/versions/node/v22.17.1/bin/node'))
 
     # As buildomat's packer-build sets them for a build.
-    ci = { 'BOM_BUILD_SERVICE' => 'bom-probe', 'BOM_BUILD_BRANCH' => 'develop', 'BOM_BUILD_COMMIT' => 'e' * 40 }
+    ci = { 'BOM_BUILD_SERVICE' => 'bom-probe', 'BOM_BUILD_BRANCH' => 'develop', 'BOM_BUILD_COMMIT' => 'e' * 40,
+           'BOM_BUILD_TEAM' => 'core', 'BOM_BUILD_IMAGE' => 'not-the-role' }
     run!(ci, 'ansible-playbook', '-i', 'localhost,', '-c', 'local', File.join(@repo, 'packer/playbooks/image.yml'))
 
     dpkg_arch = run!('dpkg', '--print-architecture').strip
@@ -199,6 +200,10 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
       'service' => 'bom-probe', 'image' => 'packer', 'branch' => 'develop', 'commit' => 'e' * 40
     )
     expect(Time.parse(bom('build').fetch('built_at'))).to be_within(600).of(Time.now)
+  end
+
+  it 'records a BOM_BUILD_ variable of any name, and lets the role name the image' do
+    expect(bom('build')).to include('team' => 'core', 'image' => 'packer')
   end
 
   it "carries the sections that the playbook's and a role's extensions register" do

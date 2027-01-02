@@ -416,6 +416,22 @@ RSpec.describe 'bom_collect.py' do
     expect(bom('build')).to include('service' => nil, 'image' => nil, 'branch' => 'main', 'commit' => nil)
   end
 
+  it 'records any BOM_BUILD_ variable a build sets, named in lowercase' do
+    gems
+    _out, err, status = collect(team: 'core', release_train: '2027-01')
+
+    expect(status).to be_success, err
+    expect(bom('build')).to include('team' => 'core', 'release_train' => '2027-01', 'service' => nil)
+  end
+
+  it 'takes built_at from the run, not from a variable' do
+    gems
+    _out, err, status = collect(built_at: 'yesterday')
+
+    expect(status).to be_success, err
+    expect(bom('build')['built_at']).to match(/\A\d{4}-/)
+  end
+
   it 'adds the section an extension registers, after ours' do
     gems
     extension('000_python.py', <<~PYTHON)
