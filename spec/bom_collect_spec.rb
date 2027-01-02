@@ -305,6 +305,84 @@ RSpec.describe 'bom_collect.py' do
     expect(bom('bundles').map { |gem| gem['name'] }).to eq(['versioned'])
   end
 
+  # A checkout as git leaves it, written by hand so the tests can say what's in each file.
+  def git_checkout(path, head:, config: nil, refs: {}, packed: nil)
+    git_dir = File.join(path, '.git')
+    image_file("#{git_dir}/HEAD", "#{head}\n")
+    image_file("#{git_dir}/config", config) if config
+    refs.each { |ref, sha| image_file("#{git_dir}/#{ref}", "#{sha}\n") }
+    image_file("#{git_dir}/packed-refs", packed) if packed
+  end
+
+  it "lists each git checkout's branch, commit and where it was cloned from" do
+    gems
+    sha = 'a' * 40
+    git_checkout('srv/app', head: 'ref: refs/heads/main', refs: { 'refs/heads/main' => sha },
+                            config: "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = git@github.com:GoCarrot/app.git\n")
+    _out, err, status = collect
+
+    expect(status).to be_success, err
+    expect(bom('checkouts')).to eq(
+      [{ 'path' => '/srv/app', 'revision' => sha, 'branch' => 'main', 'remote' => 'git@github.com:GoCarrot/app.git' }]
+    )
+  end
+
+  it 'reads a commit from packed-refs, and a detached HEAD, and leaves a missing one null' do
+    gems
+    sha = 'b' * 40
+    git_checkout('srv/packed', head: 'ref: refs/heads/main', packed: "# pack-refs with: peeled\n#{sha} refs/heads/main\n")
+    git_checkout('srv/detached', head: 'c' * 40)
+    git_checkout('srv/unborn', head: 'ref: refs/heads/main')
+    _out, err, status = collect
+
+    expect(status).to be_success, err
+    expect(bom('checkouts')).to eq(
+      [{ 'path' => '/srv/detached', 'revision' => 'c' * 40, 'branch' => nil, 'remote' => nil },
+       { 'path' => '/srv/packed', 'revision' => sha, 'branch' => 'main', 'remote' => nil },
+       { 'path' => '/srv/unborn', 'revision' => nil, 'branch' => 'main', 'remote' => nil }]
+    )
+  end
+
+  it 'agrees with git about a commit and its branch' do
+    gems
+    repo = File.join(@root, 'srv/real')
+    FileUtils.mkdir_p(repo)
+    git = ->(*args) { Open3.capture2('git', '-C', repo, *args).first.strip }
+    git.call('init', '-q', '-b', 'release')
+    git.call('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'one')
+    git.call('remote', 'add', 'origin', 'https://github.com/GoCarrot/real.git')
+    git.call('pack-refs', '--all')
+    _out, err, status = collect
+
+    expect(status).to be_success, err
+    expect(bom('checkouts')).to eq(
+      [{ 'path' => '/srv/real', 'revision' => git.call('rev-parse', 'HEAD'), 'branch' => 'release',
+         'remote' => 'https://github.com/GoCarrot/real.git' }]
+    )
+  end
+
+  it "takes a credential out of an http origin URL, and doesn't list a directory that only is called .git" do
+    gems
+    git_checkout('srv/app', head: 'c' * 40,
+                            config: "[remote \"origin\"]\n\turl = https://alex:s3cret@github.com/GoCarrot/app.git\n")
+    image_file('srv/notes/.git/readme.txt', 'not a repository')
+    _out, err, status = collect
+
+    expect(status).to be_success, err
+    expect(bom('checkouts').map { |c| c['remote'] }).to eq(['https://github.com/GoCarrot/app.git'])
+    expect(File.read(File.join(@out, 'bom.json'))).not_to include('s3cret')
+  end
+
+  it 'fails the build when a credential is left in an origin URL' do
+    gems
+    git_checkout('srv/app', head: 'c' * 40,
+                            config: "[remote \"origin\"]\n\turl = https://a:b@c@github.com/GoCarrot/app.git\n")
+    _out, err, status = collect
+
+    expect(status).not_to be_success
+    expect(err).to include('a credential survived in the origin URL of /srv/app/.git')
+  end
+
   it 'adds the section an extension registers, after ours' do
     gems
     extension('000_python.py', <<~PYTHON)
@@ -319,7 +397,7 @@ RSpec.describe 'bom_collect.py' do
 
     expect(status).to be_success, err
     expect(JSON.parse(File.read(File.join(@out, 'bom.json'))).keys).to eq(
-      %w[debian_packages gems bundles rubies nodes python_packages]
+      %w[debian_packages gems bundles rubies nodes checkouts python_packages]
     )
     expect(bom('python_packages')).to eq(%w[ansible boto3])
   end
