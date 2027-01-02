@@ -73,6 +73,10 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
     FileUtils.mkdir_p(APP_DIR)
     File.write(File.join(APP_DIR, 'Gemfile'), "source 'https://rubygems.org'\ngem 'rake'\n")
     run!('bundle', 'lock', '--local', chdir: APP_DIR)
+    # Cloned from a URL that holds a token, as a private repo's would be.
+    run!('git', 'init', '-q', '-b', 'release', APP_DIR)
+    run!('git', '-C', APP_DIR, 'remote', 'add', 'origin', 'https://alex:s3cret-token@github.com/GoCarrot/bom-probe.git')
+    run!('git', '-C', APP_DIR, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'one')
   end
 
   before(:context) do
@@ -178,6 +182,13 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
     rake = Gem::Specification.find_by_name('rake').version.to_s
 
     expect(bom('bundles')).to eq([{ 'app' => APP_DIR, 'name' => 'rake', 'version' => rake, 'revision' => nil }])
+  end
+
+  it "records each git checkout's commit and branch, and where it came from without the token" do
+    expect(bom('checkouts')).to include(
+      { 'path' => APP_DIR, 'revision' => run!('git', '-C', APP_DIR, 'rev-parse', 'HEAD').strip, 'branch' => 'release',
+        'remote' => 'https://github.com/GoCarrot/bom-probe.git' }
+    )
   end
 
   it "carries the sections that the playbook's and a role's extensions register" do

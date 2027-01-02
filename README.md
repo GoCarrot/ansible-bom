@@ -65,6 +65,7 @@ in it is up to this collection.
 | `bundles` | `app`, `name`, `version`, `revision` | `bundle list` for each `/srv/*/Gemfile.lock`. `revision` is a git sourced gem's, else null |
 | `rubies` | `path`, `version` | `/usr/local/bin/ruby` and `/usr/bin/ruby` |
 | `nodes` | `path`, `version` | Node installed by nvm; Debian's is in `debian_packages` |
+| `checkouts` | `path`, `revision`, `branch`, `remote` | every git checkout on the image. `revision` is HEAD's commit, and `branch` null when HEAD is detached. Both are read from `.git`, so git needn't be installed. `remote` is `origin`'s URL, without any `user:token@`. A `.git` that is a file, as in a submodule or a worktree, isn't listed. `revision` and `remote` are null when the checkout has none |
 
 A gemspec RubyGems didn't write is listed by its filename, with `version` and `platform` null.
 

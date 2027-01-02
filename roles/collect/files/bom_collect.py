@@ -195,6 +195,53 @@ def nodes():
     ]
 
 
+def read_text(path):
+    with open(path, errors="replace") as file:
+        return file.read()
+
+
+def head_of(git_dir):
+    """The branch HEAD is on (None when detached) and the commit it points at (None when unreadable).
+    Read from the files, since git is often purged from an image before the BOM is collected."""
+    head = read_text(f"{git_dir}/HEAD").strip()
+    ref = re.fullmatch(r"ref: refs/heads/(\S+)", head)
+    if not ref:
+        return None, head if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head) else None
+    revision = None
+    if os.path.isfile(f"{git_dir}/refs/heads/{ref[1]}"):
+        revision = read_text(f"{git_dir}/refs/heads/{ref[1]}").strip()
+    elif os.path.isfile(f"{git_dir}/packed-refs"):
+        packed = re.search(rf"^([0-9a-f]{{40}}|[0-9a-f]{{64}}) refs/heads/{re.escape(ref[1])}$",
+                           read_text(f"{git_dir}/packed-refs"), re.M)
+        revision = packed[1] if packed else None
+    return ref[1], revision if revision and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision) else None
+
+
+def origin_of(git_dir):
+    """Where the checkout was cloned from, with any user:token@ taken out of a URL with a scheme."""
+    config = read_text(f"{git_dir}/config") if os.path.isfile(f"{git_dir}/config") else ""
+    found = re.search(r'^\[remote "origin"\][^\[]*?^\s*url\s*=\s*(\S+)', config, re.M | re.S)
+    if not found:
+        return None
+    url = re.sub(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@", r"\1", found[1])
+    if re.search(r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s]*@", url):
+        fail(f"a credential survived in the origin URL of {on_image(git_dir)}")
+    return url
+
+
+@section("checkouts")
+def checkouts():
+    """Every git checkout on the image: where it is and what it's at, for code that came from a clone."""
+    listed = []
+    for git_dir in sorted(scan_image("-type", "d", "-name", ".git", "-prune")):
+        if not os.path.isfile(f"{git_dir}/HEAD"):
+            continue  # A directory that happens to be called .git.
+        branch, revision = head_of(git_dir)
+        listed.append({"path": on_image(os.path.dirname(git_dir)), "revision": revision, "branch": branch,
+                       "remote": origin_of(git_dir)})
+    return listed
+
+
 def load_extensions():
     directory = os.environ.get("BOM_EXTENSIONS")
     for file in sorted(os.listdir(directory)) if directory else []:
