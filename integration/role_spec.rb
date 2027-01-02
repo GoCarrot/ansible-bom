@@ -103,10 +103,9 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
     FileUtils.mkdir_p(File.join(NVM_DIR, '.nvm/versions/node/v22.17.1/bin'))
     FileUtils.touch(File.join(NVM_DIR, '.nvm/versions/node/v22.17.1/bin/node'))
 
-    # As CircleCI and Packer set them for a build.
+    # As CircleCI sets them for a build.
     ci = { 'CIRCLE_PROJECT_REPONAME' => 'bom-probe', 'CIRCLE_BRANCH' => 'develop', 'CIRCLE_SHA1' => 'e' * 40 }
-    run!(ci, 'ansible-playbook', '-i', 'localhost,', '-c', 'local', '-e', 'packer_build_name=probe-image',
-         File.join(@repo, 'packer/playbooks/image.yml'))
+    run!(ci, 'ansible-playbook', '-i', 'localhost,', '-c', 'local', File.join(@repo, 'packer/playbooks/image.yml'))
 
     dpkg_arch = run!('dpkg', '--print-architecture').strip
     @arch = dpkg_arch == 'amd64' ? 'x86_64' : dpkg_arch
@@ -195,9 +194,9 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
     )
   end
 
-  it 'records what built the image, from the CI environment and the name Packer gives the build' do
+  it 'records what built the image: the CI environment, and the template directory in the checkout' do
     expect(bom('build')).to include(
-      'service' => 'bom-probe', 'image' => 'probe-image', 'branch' => 'develop', 'commit' => 'e' * 40
+      'service' => 'bom-probe', 'image' => 'packer', 'branch' => 'develop', 'commit' => 'e' * 40
     )
     expect(Time.parse(bom('build').fetch('built_at'))).to be_within(600).of(Time.now)
   end

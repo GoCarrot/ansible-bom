@@ -398,11 +398,12 @@ RSpec.describe 'bom_collect.py' do
 
   it 'records what built the image, and when' do
     gems
-    _out, err, status = collect(service: 'carrot', image: 'carrot-x86', branch: 'develop', commit: 'd' * 40)
+    _out, err, status = collect(service: 'debian13_base', image: 'language_images/ruby33', branch: 'develop', commit: 'd' * 40)
 
     expect(status).to be_success, err
     built = bom('build')
-    expect(built).to include('service' => 'carrot', 'image' => 'carrot-x86', 'branch' => 'develop', 'commit' => 'd' * 40)
+    expect(built).to include('service' => 'debian13_base', 'image' => 'language_images/ruby33', 'branch' => 'develop',
+                                'commit' => 'd' * 40)
     expect(built['built_at']).to match(/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\z/)
     expect(Time.parse(built['built_at'])).to be_within(60).of(Time.now)
   end

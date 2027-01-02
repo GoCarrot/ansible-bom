@@ -26,6 +26,16 @@
     index_var: bom_extension_index
   become: true
 
+- name: Find the checkout the image is built from
+  # On this machine, as the lockfiles are: the BOM names the template's directory in it.
+  ansible.builtin.command: git rev-parse --show-toplevel
+  args:
+    chdir: "{{ playbook_dir }}"
+  register: bom_checkout
+  changed_when: false
+  delegate_to: localhost
+  become: false
+
 - name: Collect the BOM
   ansible.builtin.script: bom_collect.py
   environment:
@@ -34,8 +44,9 @@
     BOM_BUILD_SERVICE: "{{ lookup('ansible.builtin.env', 'CIRCLE_PROJECT_REPONAME') }}"
     BOM_BUILD_BRANCH: "{{ lookup('ansible.builtin.env', 'CIRCLE_BRANCH') }}"
     BOM_BUILD_COMMIT: "{{ lookup('ansible.builtin.env', 'CIRCLE_SHA1') }}"
-    # Packer's name for the build, which tells apart the images one repo makes.
-    BOM_BUILD_IMAGE: "{{ packer_build_name | default('') }}"
+    # The template's directory in the repo, which tells apart the images one repo makes. Packer's own name for the
+    # build is "debian" for every template of ours.
+    BOM_BUILD_IMAGE: "{{ (playbook_dir ~ '/..') | realpath | relpath(bom_checkout.stdout) }}"
   become: true
 
 - name: Ask dpkg for the image's arch
