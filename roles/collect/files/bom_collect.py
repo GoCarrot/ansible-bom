@@ -245,13 +245,15 @@ def checkouts():
 
 @section("build")
 def build():
-    """What built the image, from what the role passed in. Null for a value the build didn't have, as when it
-    isn't running in CI; built_at is when this ran, UTC."""
+    """What built the image, from what the role passed in: BOM_BUILD_SERVICE, BOM_BUILD_IMAGE, BOM_BUILD_BRANCH and
+    BOM_BUILD_COMMIT. Null for a value the build didn't have, as when it isn't running in CI; built_at is when this
+    ran, UTC."""
     def given(name):
-        return os.environ.get(f"BOM_BUILD_{name}") or None
+        return os.environ.get(name) or None
 
-    return {"service": given("SERVICE"), "image": given("IMAGE"), "branch": given("BRANCH"),
-            "commit": given("COMMIT"), "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    return {"service": given("BOM_BUILD_SERVICE"), "image": given("BOM_BUILD_IMAGE"),
+            "branch": given("BOM_BUILD_BRANCH"), "commit": given("BOM_BUILD_COMMIT"),
+            "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
 
 
 def load_extensions():
