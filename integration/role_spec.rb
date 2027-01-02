@@ -103,8 +103,8 @@ RSpec.describe 'teak.bom.collect on a Debian image' do
     FileUtils.mkdir_p(File.join(NVM_DIR, '.nvm/versions/node/v22.17.1/bin'))
     FileUtils.touch(File.join(NVM_DIR, '.nvm/versions/node/v22.17.1/bin/node'))
 
-    # As CircleCI sets them for a build.
-    ci = { 'CIRCLE_PROJECT_REPONAME' => 'bom-probe', 'CIRCLE_BRANCH' => 'develop', 'CIRCLE_SHA1' => 'e' * 40 }
+    # As buildomat's packer-build sets them for a build.
+    ci = { 'BOM_BUILD_SERVICE' => 'bom-probe', 'BOM_BUILD_BRANCH' => 'develop', 'BOM_BUILD_COMMIT' => 'e' * 40 }
     run!(ci, 'ansible-playbook', '-i', 'localhost,', '-c', 'local', File.join(@repo, 'packer/playbooks/image.yml'))
 
     dpkg_arch = run!('dpkg', '--print-architecture').strip

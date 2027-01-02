@@ -40,10 +40,11 @@
   ansible.builtin.script: bom_collect.py
   environment:
     BOM_EXTENSIONS: "{{ bom_extension_dir.path }}"
-    # What CircleCI says about the build, read here because the script runs as root on the image.
-    BOM_BUILD_SERVICE: "{{ lookup('ansible.builtin.env', 'CIRCLE_PROJECT_REPONAME') }}"
-    BOM_BUILD_BRANCH: "{{ lookup('ansible.builtin.env', 'CIRCLE_BRANCH') }}"
-    BOM_BUILD_COMMIT: "{{ lookup('ansible.builtin.env', 'CIRCLE_SHA1') }}"
+    # What built the image, as the environment of the build says (buildomat's packer-build sets these). Read here
+    # because the script runs as root on the image and doesn't get this machine's environment.
+    BOM_BUILD_SERVICE: "{{ lookup('ansible.builtin.env', 'BOM_BUILD_SERVICE') }}"
+    BOM_BUILD_BRANCH: "{{ lookup('ansible.builtin.env', 'BOM_BUILD_BRANCH') }}"
+    BOM_BUILD_COMMIT: "{{ lookup('ansible.builtin.env', 'BOM_BUILD_COMMIT') }}"
     # The template's directory in the repo, which tells apart the images one repo makes. Packer's own name for the
     # build is "debian" for every template of ours.
     BOM_BUILD_IMAGE: "{{ (playbook_dir ~ '/..') | realpath | relpath(bom_checkout.stdout) }}"
