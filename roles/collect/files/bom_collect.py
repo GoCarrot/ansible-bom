@@ -218,13 +218,13 @@ def head_of(git_dir):
 
 
 def origin_of(git_dir):
-    """Where the checkout was cloned from, with any user:token@ taken out of an http(s) URL."""
+    """Where the checkout was cloned from, with any user:token@ taken out of a URL with a scheme."""
     config = read_text(f"{git_dir}/config") if os.path.isfile(f"{git_dir}/config") else ""
     found = re.search(r'^\[remote "origin"\][^\[]*?^\s*url\s*=\s*(\S+)', config, re.M | re.S)
     if not found:
         return None
-    url = re.sub(r"(https?://)[^/@\s]+@", r"\1", found[1])
-    if re.search(r"https?://[^/\s]*@", url):
+    url = re.sub(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@", r"\1", found[1])
+    if re.search(r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s]*@", url):
         fail(f"a credential survived in the origin URL of {on_image(git_dir)}")
     return url
 

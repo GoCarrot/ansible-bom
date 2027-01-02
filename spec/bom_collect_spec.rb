@@ -373,6 +373,17 @@ RSpec.describe 'bom_collect.py' do
     expect(File.read(File.join(@out, 'bom.json'))).not_to include('s3cret')
   end
 
+  it 'takes a credential out of an origin URL whatever its scheme' do
+    gems
+    git_checkout('srv/app', head: 'c' * 40,
+                            config: "[remote \"origin\"]\n\turl = ssh://alex:s3cret@git.example.com/GoCarrot/app.git\n")
+    _out, err, status = collect
+
+    expect(status).to be_success, err
+    expect(bom('checkouts').map { |c| c['remote'] }).to eq(['ssh://git.example.com/GoCarrot/app.git'])
+    expect(File.read(File.join(@out, 'bom.json'))).not_to include('s3cret')
+  end
+
   it 'fails the build when a credential is left in an origin URL' do
     gems
     git_checkout('srv/app', head: 'c' * 40,
